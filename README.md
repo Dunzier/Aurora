@@ -1,6 +1,6 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The repository is currently a foundation build: the engine library, the Viewer, the window helper, the test harness, and CI exist, but the renderer does not yet submit Vulkan work. On Windows the Viewer opens a real window, reports resizes, and exits cleanly on close; the X11 backend and the Vulkan clear path are the next foundation tickets.
+Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The repository is currently a foundation build: the engine library, the Viewer, the window helper, the test harness, and CI exist, but the renderer does not yet submit Vulkan work. On Windows and on Linux/X11 (including WSLg) the Viewer opens a real window, reports resizes, and exits cleanly on close; the Vulkan clear path is the next foundation ticket.
 
 The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
 
@@ -22,12 +22,13 @@ Tested on Ubuntu 24.04 with GCC 13.
 - A C++20 compiler (GCC 13 or newer).
 - CMake 3.25 or newer.
 - Ninja.
+- X11 development headers and library.
 
 ```sh
-sudo apt install build-essential cmake ninja-build
+sudo apt install build-essential cmake ninja-build libx11-dev
 ```
 
-The current foundation build does not use Vulkan or X11; those prerequisites arrive with the renderer and X11 window tickets.
+The foundation build uses X11 for the window helper; Vulkan development headers arrive with the renderer ticket.
 
 ## Build and test
 
@@ -68,7 +69,7 @@ For release, substitute `linux-gcc-release` in all three commands.
 ./build/linux-gcc-debug/aurora-viewer           # Linux
 ```
 
-On Windows the Viewer opens a window titled with the Aurora version. Resize it freely — resizes are logged to stdout — and close it to exit with status 0. The Linux Viewer builds against the same window interface, but its X11 backend is not implemented yet, so it reports that no window backend is available and exits non-zero.
+On Windows and on Linux/X11 (including WSLg) the Viewer opens a window titled with the Aurora version. Resize it freely — resizes are logged to stdout — and close it to exit with status 0. The Linux Viewer needs a reachable X display; without one it reports that the display could not be opened and exits non-zero.
 
 Pass `--version` to print the Aurora version and exit with status 0 without opening a window:
 
@@ -86,6 +87,7 @@ Warnings in Aurora's own code are build errors by default. For local experimenta
 engine/include/aurora/   public headers — the product's API
 engine/src/              engine implementation
 platform/win32/          Win32 window backend
+platform/x11/            X11 window backend
 viewer/                  reference application
 tests/                   unit tests and the hand-written test harness
 scripts/                 agent build, format, and worktree helpers
@@ -117,8 +119,8 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-They create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`. With the option on, CTest also runs `viewer_window_acceptance`: it launches the real Viewer, resizes its window, sends `WM_CLOSE`, and checks the exit code is 0 and the resize was logged. The Viewer's event-loop tests use a fake window and always run.
+On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`. On Linux they create a hidden X11 window, resize it from a second X connection, and send `WM_DELETE_WINDOW`. With the option on, CTest also runs `viewer_window_acceptance`: it launches the real Viewer, resizes its window, requests close, and checks the exit code is 0 and the resize was logged. The Windows check drives the window from PowerShell; the Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) and needs a display such as WSLg. The Viewer's event-loop tests use a fake window and always run.
 
 ## Continuous integration
 
-GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks run locally.
+GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Linux job installs `libx11-dev` for the window helper. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks run locally.

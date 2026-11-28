@@ -66,6 +66,10 @@ if(WIN32)
     target_sources(aurora PRIVATE platform/win32/window.cpp)
     target_compile_definitions(aurora PRIVATE UNICODE _UNICODE)
     target_link_libraries(aurora PRIVATE user32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(X11 REQUIRED)
+    target_sources(aurora PRIVATE platform/x11/window.cpp)
+    target_link_libraries(aurora PRIVATE X11::X11)
 endif()
 
 target_link_libraries(aurora PRIVATE aurora_project_options)
@@ -104,6 +108,19 @@ if(BUILD_TESTING)
                 -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1
                 -Viewer $<TARGET_FILE:aurora-viewer>
                 -ExpectedVersion ${PROJECT_VERSION}
+        )
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AURORA_WINDOW_TESTS)
+        target_sources(aurora_tests PRIVATE tests/x11_window_test.cpp)
+        target_link_libraries(aurora_tests PRIVATE X11::X11)
+
+        add_executable(aurora_x11_window_driver tests/x11_window_driver.cpp)
+        target_link_libraries(aurora_x11_window_driver PRIVATE X11::X11 aurora_project_options)
+
+        add_test(NAME viewer_window_acceptance
+            COMMAND bash ${PROJECT_SOURCE_DIR}/tests/check_viewer_window_x11.sh
+                $<TARGET_FILE:aurora-viewer>
+                $<TARGET_FILE:aurora_x11_window_driver>
+                ${PROJECT_VERSION}
         )
     endif()
 

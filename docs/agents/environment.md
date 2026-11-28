@@ -40,6 +40,33 @@ cmake --build --preset linux-gcc-debug
 ctest --preset linux-gcc-debug
 ```
 
+The window backend needs the X11 development headers. When `sudo` needs a
+password, stage them without root instead:
+
+```sh
+mkdir -p ~/tools/x11-sysroot /tmp/aurora-x11-pkgs
+cd /tmp/aurora-x11-pkgs
+apt-get download libx11-dev x11proto-dev xtrans-dev libxau-dev libxdmcp-dev
+for package in ./*.deb; do dpkg -x "$package" "$HOME/tools/x11-sysroot"; done
+ln -sf /usr/lib/x86_64-linux-gnu/libX11.so.6 \
+    "$HOME/tools/x11-sysroot/usr/lib/x86_64-linux-gnu/libX11.so"
+```
+
+Then add `-DCMAKE_PREFIX_PATH="$HOME/tools/x11-sysroot/usr"` to the configure
+step. Installing `libx11-dev` system-wide is equivalent and preferable once a
+password is available.
+
+Real-window tests run under WSLg (`DISPLAY=:0`):
+
+```sh
+cmake --preset linux-gcc-debug -DAURORA_WINDOW_TESTS=ON
+cmake --build --preset linux-gcc-debug
+ctest --preset linux-gcc-debug
+```
+
+They open real X11 windows, so they need the WSLg display rather than a pure
+`wsl -e` build shell without one.
+
 Use absolute paths, and wrap one-shot invocations as
 `wsl -e bash -lc '<commands>'`. The WSL build touches the same source tree;
 see [parallel-work.md](parallel-work.md) before running two agents.
@@ -50,9 +77,10 @@ see [parallel-work.md](parallel-work.md) before running two agents.
   the Vulkan SDK is not (`VULKAN_SDK` unset, no headers, no validation
   layers). The engine bring-up ticket needs a portable LunarG Vulkan SDK
   installed and `VULKAN_SDK` set.
-- **WSL:** `libvulkan-dev` and `libx11-dev` are missing. The engine bring-up
-  ticket needs `libvulkan-dev`; the X11 window ticket needs `libx11-dev`.
-  Their CI changes install the same packages on the runners.
+- **WSL:** `libvulkan-dev` is missing; the engine bring-up ticket needs it.
+  `libx11-dev` is staged under `~/tools/x11-sysroot` (see above) because
+  `sudo` needs a password on this machine. The CI change for the X11 window
+  backend installs `libx11-dev` on the Linux runners.
 
 ## Formatting
 

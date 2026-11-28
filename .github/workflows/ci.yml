@@ -47,8 +47,8 @@ jobs:
         preset: [linux-gcc-debug, linux-gcc-release]
     steps:
       - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install --yes ninja-build
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes ninja-build libx11-dev
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build

@@ -23,6 +23,8 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc, std::string& erro
 
 #if defined(_WIN32)
     return detail::create_win32_window(desc, error);
+#elif defined(__linux__)
+    return detail::create_x11_window(desc, error);
 #else
     error = "no window backend is available on this platform yet";
     return nullptr;

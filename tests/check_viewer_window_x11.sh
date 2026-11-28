@@ -8,6 +8,7 @@ viewer=$1
 driver=$2
 expected_version=$3
 scene=$4
+scene_kind=${5:-solid}
 
 # The Viewer must exit promptly after the close request, as on Windows.
 exit_timeout_seconds=10
@@ -39,7 +40,7 @@ excerpt() {
 viewer_pid=$!
 
 title="Aurora $expected_version"
-if ! "$driver" "$title" "$geometry_path" >"$tmp_dir/driver.txt" 2>&1; then
+if ! "$driver" "$title" "$geometry_path" "$scene_kind" >"$tmp_dir/driver.txt" 2>&1; then
     echo "window driver failed:" >&2
     cat "$tmp_dir/driver.txt" >&2
     excerpt
@@ -95,4 +96,4 @@ if ! grep -qF "window resized to $geometry" "$stdout_path"; then
     exit 1
 fi
 
-echo "Viewer opened '$title', loaded the solid scene, resized to $geometry, closed, and exited 0"
+echo "Viewer opened '$title', loaded the $scene_kind scene, resized to $geometry, closed, and exited 0"

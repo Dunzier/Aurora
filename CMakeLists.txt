@@ -213,6 +213,14 @@ if(BUILD_TESTING)
                 -ExpectedVersion ${PROJECT_VERSION}
                 -Scene ${PROJECT_SOURCE_DIR}/assets/fixtures/solid.glb
         )
+        add_test(NAME viewer_window_lit_shadow_acceptance
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1
+                -Viewer $<TARGET_FILE:aurora-viewer>
+                -ExpectedVersion ${PROJECT_VERSION}
+                -Scene ${PROJECT_SOURCE_DIR}/assets/fixtures/lit-shadow.glb
+                -Mode lit-shadow
+        )
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/x11_window_test.cpp tests/x11_engine_window_test.cpp)
         target_link_libraries(aurora_tests PRIVATE X11::X11)
@@ -226,6 +234,14 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:aurora_x11_window_driver>
                 ${PROJECT_VERSION}
                 ${PROJECT_SOURCE_DIR}/assets/fixtures/solid.glb
+        )
+        add_test(NAME viewer_window_lit_shadow_acceptance
+            COMMAND bash ${PROJECT_SOURCE_DIR}/tests/check_viewer_window_x11.sh
+                $<TARGET_FILE:aurora-viewer>
+                $<TARGET_FILE:aurora_x11_window_driver>
+                ${PROJECT_VERSION}
+                ${PROJECT_SOURCE_DIR}/assets/fixtures/lit-shadow.glb
+                lit-shadow
         )
     endif()
 

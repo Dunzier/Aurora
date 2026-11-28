@@ -1,10 +1,16 @@
 param(
     [Parameter(Mandatory = $true)][string]$Viewer,
     [Parameter(Mandatory = $true)][string]$ExpectedVersion,
-    [Parameter(Mandatory = $true)][string]$Scene
+    [Parameter(Mandatory = $true)][string]$Scene,
+    [ValidateSet("solid", "lit-shadow")][string]$Mode = "solid"
 )
 
 $ErrorActionPreference = "Stop"
+
+# Client-area red-channel thresholds, mirrored in the fixture README.
+$MinimumRed = 40
+$RedDominance = 40
+$ShadowDarkness = 40
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -20,27 +26,47 @@ public class AuroraWindowProbe {
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")]
+    public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+    [DllImport("user32.dll")]
     public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 }
 public struct RECT { public int Left, Top, Right, Bottom; }
+public struct POINT { public int X, Y; }
 "@
 
-# The acceptance scene is the generated solid-red fixture. The key light
-# shades it, so the centre pixel proves the lit scene pipeline drew by being
-# red-dominant rather than an exact colour.
-function Assert-SolidScene([IntPtr]$Window) {
-    $minimumRed = 40
-    $dominance = 40
+# The acceptance scenes are generated fixtures lit by the synthesized key
+# light, so the checks assert red dominance rather than an exact colour.
+function Test-RedDominant($Pixel) {
+    return $Pixel.R -ge $MinimumRed -and
+        ($Pixel.R - $Pixel.G) -ge $RedDominance -and
+        ($Pixel.R - $Pixel.B) -ge $RedDominance
+}
 
+# Renders the window once into a bitmap and reports the client area inside it.
+# PrintWindow covers the frame and title bar, so samples pass client-relative
+# fractions and are offset through the client origin.
+function New-WindowProbe([IntPtr]$Window) {
     $windowRect = New-Object RECT
     if (-not [AuroraWindowProbe]::GetWindowRect($Window, [ref]$windowRect)) {
         throw "GetWindowRect failed"
     }
+    $clientRect = New-Object RECT
+    if (-not [AuroraWindowProbe]::GetClientRect($Window, [ref]$clientRect)) {
+        throw "GetClientRect failed"
+    }
+    $origin = New-Object POINT
+    if (-not [AuroraWindowProbe]::ClientToScreen($Window, [ref]$origin)) {
+        throw "ClientToScreen failed"
+    }
     $width = $windowRect.Right - $windowRect.Left
     $height = $windowRect.Bottom - $windowRect.Top
-    if ($width -le 0 -or $height -le 0) { throw "The window has no size" }
+    $clientWidth = $clientRect.Right - $clientRect.Left
+    $clientHeight = $clientRect.Bottom - $clientRect.Top
+    if ($width -le 0 -or $height -le 0 -or $clientWidth -le 0 -or $clientHeight -le 0) {
+        throw "The window has no size"
+    }
 
     $bitmap = New-Object System.Drawing.Bitmap($width, $height)
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
@@ -55,23 +81,82 @@ function Assert-SolidScene([IntPtr]$Window) {
     }
     finally { $graphics.Dispose() }
 
+    return [pscustomobject]@{
+        Bitmap = $bitmap
+        OffsetX = $origin.X - $windowRect.Left
+        OffsetY = $origin.Y - $windowRect.Top
+        ClientWidth = $clientWidth
+        ClientHeight = $clientHeight
+    }
+}
+
+function Get-ClientPixel($Probe, [double]$xFraction, [double]$yFraction) {
+    $x = $Probe.OffsetX + [int]($Probe.ClientWidth * $xFraction)
+    $y = $Probe.OffsetY + [int]($Probe.ClientHeight * $yFraction)
+    return $Probe.Bitmap.GetPixel($x, $y)
+}
+
+# Asserts every sample is red-dominant and returns the brightest red among
+# them, so the shadowed floor can be compared against the lit floor.
+function Assert-RedDominantSamples($Probe, $Samples, [string]$Description) {
+    $maxRed = 0
+    foreach ($sample in $Samples) {
+        $pixel = Get-ClientPixel $Probe $sample[0] $sample[1]
+        if (-not (Test-RedDominant $pixel)) {
+            $x = [int]($Probe.ClientWidth * $sample[0])
+            $y = [int]($Probe.ClientHeight * $sample[1])
+            throw ("Window pixel at client ${x},${y} was $($pixel.R),$($pixel.G),$($pixel.B); " +
+                "expected $Description")
+        }
+        $maxRed = [Math]::Max($maxRed, $pixel.R)
+    }
+    return $maxRed
+}
+
+function Assert-SolidScene([IntPtr]$Window) {
+    $probe = New-WindowProbe $Window
     try {
         # Sample the centre and a small cross around it. The framing keeps the
         # quad over the middle of the view at every window size the check uses.
         $samples = @(@(0.5, 0.5), @(0.48, 0.5), @(0.52, 0.5), @(0.5, 0.48), @(0.5, 0.52))
-        foreach ($sample in $samples) {
-            $x = [int]($width * $sample[0])
-            $y = [int]($height * $sample[1])
-            $pixel = $bitmap.GetPixel($x, $y)
-            if ($pixel.R -lt $minimumRed -or
-                    ($pixel.R - $pixel.G) -lt $dominance -or
-                    ($pixel.R - $pixel.B) -lt $dominance) {
-                throw ("Window pixel at ${x},${y} was $($pixel.R),$($pixel.G),$($pixel.B); " +
-                    "expected a red-dominant lit solid scene")
+        [void](Assert-RedDominantSamples $probe $samples "a red-dominant lit solid scene")
+    }
+    finally { $probe.Bitmap.Dispose() }
+}
+
+# lit-shadow.glb places the camera on the floor's centre line, so the lit
+# floor fills the lower client area and the raised occluder's shadow sits above
+# the centre. The fractions follow the fixture's authored camera and stay
+# inside the shadow band across the aspect ratios the checks use.
+function Assert-LitShadowScene([IntPtr]$Window) {
+    $probe = New-WindowProbe $Window
+    try {
+        $litSamples = @(@(0.50, 0.65), @(0.50, 0.75), @(0.50, 0.85))
+        $litRed = Assert-RedDominantSamples $probe $litSamples "a red-dominant lit floor"
+
+        $shadowSamples = @(@(0.50, 0.42), @(0.48, 0.42), @(0.52, 0.42), @(0.50, 0.45))
+        foreach ($sample in $shadowSamples) {
+            $pixel = Get-ClientPixel $probe $sample[0] $sample[1]
+            # The shadowed floor is much darker than the lit floor and never
+            # blue-dominant, which keeps the blue clear colour from passing.
+            if (($litRed - $pixel.R) -lt $ShadowDarkness -or $pixel.B -gt $pixel.R) {
+                $x = [int]($probe.ClientWidth * $sample[0])
+                $y = [int]($probe.ClientHeight * $sample[1])
+                throw ("Window pixel at client ${x},${y} was $($pixel.R),$($pixel.G),$($pixel.B); " +
+                    "expected the shadowed floor to be significantly darker than the lit " +
+                    "floor (red ${litRed})")
             }
         }
     }
-    finally { $bitmap.Dispose() }
+    finally { $probe.Bitmap.Dispose() }
+}
+
+function Assert-Scene([IntPtr]$Window, [string]$SceneMode) {
+    if ($SceneMode -eq "lit-shadow") {
+        Assert-LitShadowScene $Window
+    } else {
+        Assert-SolidScene $Window
+    }
 }
 
 $Viewer = (Resolve-Path $Viewer).Path
@@ -140,7 +225,7 @@ try {
     $rect = New-Object RECT
     if (-not [AuroraWindowProbe]::GetClientRect($hwnd, [ref]$rect)) { throw "GetClientRect failed" }
     $expectedResize = "window resized to $($rect.Right)x$($rect.Bottom)"
-    Assert-SolidScene $hwnd
+    Assert-Scene $hwnd $Mode
 
     # Moving a presented window must not disturb its surface.
     if (-not [AuroraWindowProbe]::SetWindowPos($hwnd, [IntPtr]::Zero, 40, 40, 0, 0,
@@ -148,7 +233,7 @@ try {
         throw "SetWindowPos move failed"
     }
     Start-Sleep -Milliseconds 200
-    Assert-SolidScene $hwnd
+    Assert-Scene $hwnd $Mode
 
     # Minimize and restore repeatedly; the Viewer pauses while minimized and
     # recreates the swapchain after each restore. ShowWindow's return value
@@ -158,7 +243,7 @@ try {
         Start-Sleep -Milliseconds 400
         [AuroraWindowProbe]::ShowWindow($hwnd, $SW_RESTORE) | Out-Null
         Start-Sleep -Milliseconds 400
-        Assert-SolidScene $hwnd
+        Assert-Scene $hwnd $Mode
     }
 
     if (-not [AuroraWindowProbe]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
@@ -195,7 +280,7 @@ try {
         throw "The window title was '$observedTitle', expected '$expectedTitle'"
     }
 
-    Write-Output "Viewer opened '$expectedTitle', loaded the solid scene, resized, minimized, restored, closed, and exited 0"
+    Write-Output "Viewer opened '$expectedTitle', loaded the $Mode scene, resized, minimized, restored, closed, and exited 0"
 }
 catch {
     [Console]::Error.WriteLine($_.Exception.Message)

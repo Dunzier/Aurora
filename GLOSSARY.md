@@ -51,6 +51,18 @@ _Avoid_: Filter, state
 A Node component describing a view: projection parameters and the Node transform that positions it. A Scene names one active Camera.
 _Avoid_: View, viewpoint
 
+**Light**:
+A Node component that illuminates the Scene. A Light has a colour and an intensity, and the Node transform orients it.
+_Avoid_: Lamp, light source
+
+**Directional light**:
+A Light whose rays are parallel and reach the whole Scene from one direction; the Node's forward axis is that direction.
+_Avoid_: Sun, infinite light
+
+**Key light**:
+The Directional light that provides a Scene's primary illumination. An imported Asset that defines no lights receives a key light from Aurora.
+_Avoid_: Main light, default light
+
 **Handle**:
 An opaque, user-facing reference to an engine-owned object such as a node, mesh, material, or texture.
 _Avoid_: Pointer, ID
@@ -66,6 +78,34 @@ _Avoid_: Stage, job
 **Transient resource**:
 A resource whose lifetime is limited to one frame.
 _Avoid_: Temporary buffer
+
+**Shadow map**:
+A depth image rendered from a Light's point of view, sampled while shading to decide whether a surface is visible from the light.
+_Avoid_: Depth map, shadow texture
+
+**Cascade**:
+One depth range of the view frustum with its own Shadow map. Nearer cascades receive a larger share of the shadow resolution.
+_Avoid_: Split, slice
+
+**Cascaded shadow map (CSM)**:
+The set of Shadow maps, one per Cascade, that shadows a Directional light across the view distance.
+_Avoid_: Shadow cascade
+
+**Cascade split**:
+The view-depth distance that separates one Cascade from the next.
+_Avoid_: Split distance, cascade boundary
+
+**Shadow distance**:
+The view distance covered by a Cascaded shadow map; geometry beyond it is not shadowed.
+_Avoid_: Shadow far, shadow range
+
+**Shadow caster**:
+A Node whose Mesh renders into a Shadow map.
+_Avoid_: Shadow object, cast node
+
+**GPU time**:
+The time the GPU spends executing a frame or one of its Passes, measured by timestamp queries.
+_Avoid_: Frame time, render time
 
 **Device**:
 The Vulkan physical device Aurora selects during initialization and renders with. Its type distinguishes discrete, integrated, virtual, and CPU devices; Aurora prefers a discrete device when one satisfies the requirements.

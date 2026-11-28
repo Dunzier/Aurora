@@ -172,8 +172,10 @@ Sample glTF assets live in `assets/` and decoder fixtures in
 `tests/fixtures/`; both are committed with their licences and attribution, so
 tests need no network access. The headless suite reads them through the
 `AURORA_ASSETS_DIR` and `AURORA_TEST_FIXTURES_DIR` compile definitions.
-The generated acceptance fixture is `assets/fixtures/solid.glb`; the Windows
-and X11 drivers launch the Viewer on it and assert the centre pixel is red.
+The generated acceptance fixtures are `assets/fixtures/solid.glb` and
+`assets/fixtures/lit-shadow.glb`; the Windows and X11 drivers launch the Viewer
+on both and assert red dominance on the lit floor plus a significantly darker
+floor inside the occluder's shadow.
 
 To reproduce the CI validator job locally (development tool, not linked code):
 

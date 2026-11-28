@@ -47,17 +47,79 @@ configure_file(
     @ONLY
 )
 
+# Shaders are compiled to SPIR-V by glslc at build time and embedded as
+# generated C++ headers. A missing compiler or a shader error fails the build,
+# and the engine never loads shader files at runtime.
+find_program(AURORA_GLSLC_EXECUTABLE NAMES glslc
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+if(NOT AURORA_GLSLC_EXECUTABLE)
+    message(FATAL_ERROR
+        "glslc was not found. Install the Vulkan SDK (it bundles glslc) or the "
+        "distro glslc package, or set VULKAN_SDK so glslc is on the SDK's Bin/"
+        "bin directory.")
+endif()
+
+set(AURORA_GENERATED_DIR ${PROJECT_BINARY_DIR}/generated)
+set(AURORA_SHADER_BUILD_DIR ${PROJECT_BINARY_DIR}/shaders)
+file(MAKE_DIRECTORY ${AURORA_GENERATED_DIR} ${AURORA_SHADER_BUILD_DIR})
+
+function(aurora_embed_shader source stage symbol header_var)
+    get_filename_component(stem ${source} NAME_WE)
+    set(spv ${AURORA_SHADER_BUILD_DIR}/${stem}_${stage}.spv)
+    set(header ${AURORA_GENERATED_DIR}/${stem}_${stage}_spirv.hpp)
+    add_custom_command(
+        OUTPUT ${header}
+        BYPRODUCTS ${spv}
+        # SPIR-V 1.5 (the Vulkan 1.2 environment) lowers discard to OpKill
+        # instead of requiring the optional DemoteToHelperInvocation feature.
+        COMMAND ${AURORA_GLSLC_EXECUTABLE} -fshader-stage=${stage}
+                --target-env=vulkan1.2 -O -o ${spv}
+                ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+        COMMAND ${CMAKE_COMMAND}
+                -DINPUT=${spv}
+                -DOUTPUT=${header}
+                -DSYMBOL=${symbol}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+                ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
+        COMMENT "Compiling ${stem} shader"
+        VERBATIM)
+    set(${header_var} ${header} PARENT_SCOPE)
+endfunction()
+
+aurora_embed_shader(engine/shaders/scene.vert vert kSceneVertexShader SCENE_VERTEX_HEADER)
+aurora_embed_shader(engine/shaders/scene.frag frag kSceneFragmentShader SCENE_FRAGMENT_HEADER)
+add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT_HEADER})
+
+# The asset importer is an internal library so the headless tests can drive the
+# parsers and decoders directly with fixture bytes. It contains no Vulkan and
+# is not part of the public API.
+add_library(aurora_asset STATIC
+    engine/src/asset/gltf.cpp
+    engine/src/asset/inflate.cpp
+    engine/src/asset/jpeg.cpp
+    engine/src/asset/json.cpp
+    engine/src/asset/loader.cpp
+    engine/src/asset/png.cpp
+)
+target_include_directories(aurora_asset PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/include
+    ${PROJECT_SOURCE_DIR}/engine/src)
+target_link_libraries(aurora_asset PRIVATE aurora_project_options)
+
 add_library(aurora STATIC
     engine/src/engine.cpp
     engine/src/log.cpp
+    engine/src/scene_store.cpp
     engine/src/version.cpp
     engine/src/vulkan_engine.cpp
+    engine/src/vulkan_scene.cpp
     engine/src/vulkan_surface.cpp
     engine/src/vulkan_swapchain.cpp
     engine/src/window.cpp
 )
 
-target_link_libraries(aurora PRIVATE Vulkan::Vulkan)
+target_link_libraries(aurora PRIVATE Vulkan::Vulkan aurora_asset)
 add_library(Aurora::aurora ALIAS aurora)
 
 target_include_directories(aurora
@@ -66,7 +128,9 @@ target_include_directories(aurora
         $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/generated>
     PRIVATE
         ${PROJECT_SOURCE_DIR}/engine/src
+        ${AURORA_GENERATED_DIR}
 )
+add_dependencies(aurora aurora_shaders)
 
 # The window helper dispatches to a hand-written platform backend at build time.
 if(WIN32)
@@ -83,7 +147,7 @@ target_link_libraries(aurora PRIVATE aurora_project_options)
 
 # The Viewer's event loop lives in its own target so tests can drive it with a
 # fake window.
-add_library(aurora_viewer_app STATIC viewer/app.cpp)
+add_library(aurora_viewer_app STATIC viewer/app.cpp viewer/options.cpp)
 target_include_directories(aurora_viewer_app PUBLIC ${PROJECT_SOURCE_DIR}/viewer)
 target_link_libraries(aurora_viewer_app PUBLIC aurora PRIVATE aurora_project_options Threads::Threads)
 
@@ -102,12 +166,17 @@ target_link_libraries(aurora-smoke PRIVATE aurora_smoke_app aurora_project_optio
 if(BUILD_TESTING)
     add_executable(aurora_tests
         tests/engine_test.cpp
+        tests/gltf_test.cpp
+        tests/jpeg_test.cpp
+        tests/json_test.cpp
         tests/log_test.cpp
         tests/main.cpp
         tests/mat4_test.cpp
+        tests/png_test.cpp
         tests/projection_test.cpp
         tests/public_headers_test.cpp
         tests/quat_test.cpp
+        tests/scene_test.cpp
         tests/smoke_app_test.cpp
         tests/transform_test.cpp
         tests/vec_test.cpp
@@ -115,9 +184,12 @@ if(BUILD_TESTING)
         tests/viewer_app_test.cpp
         tests/window_test.cpp
     )
-    target_include_directories(aurora_tests PRIVATE tests)
-    target_link_libraries(aurora_tests PRIVATE aurora aurora_viewer_app aurora_smoke_app
-        aurora_project_options)
+    target_include_directories(aurora_tests PRIVATE tests ${PROJECT_SOURCE_DIR}/engine/src)
+    target_compile_definitions(aurora_tests PRIVATE
+        AURORA_TEST_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
+        AURORA_ASSETS_DIR="${PROJECT_SOURCE_DIR}/assets")
+    target_link_libraries(aurora_tests PRIVATE aurora aurora_asset aurora_viewer_app
+        aurora_smoke_app aurora_project_options)
 
     if(WIN32 AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp tests/engine_window_test.cpp)
@@ -128,6 +200,7 @@ if(BUILD_TESTING)
                 -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1
                 -Viewer $<TARGET_FILE:aurora-viewer>
                 -ExpectedVersion ${PROJECT_VERSION}
+                -Scene ${PROJECT_SOURCE_DIR}/assets/fixtures/solid.glb
         )
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/x11_window_test.cpp tests/x11_engine_window_test.cpp)
@@ -141,6 +214,7 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:aurora-viewer>
                 $<TARGET_FILE:aurora_x11_window_driver>
                 ${PROJECT_VERSION}
+                ${PROJECT_SOURCE_DIR}/assets/fixtures/solid.glb
         )
     endif()
 
@@ -149,6 +223,7 @@ if(BUILD_TESTING)
         # its exit code; fail it on any validation output from either stream.
         add_test(NAME smoke_run COMMAND $<TARGET_FILE:aurora-smoke>)
         set_tests_properties(smoke_run PROPERTIES
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
             FAIL_REGULAR_EXPRESSION "Validation Error;VUID-")
     endif()
 

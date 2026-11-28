@@ -4,6 +4,10 @@ Build mechanics for agents running from a non-interactive shell. Human-facing
 prerequisites and preset commands live in the [README](../../README.md); this
 file covers only what differs when an agent drives the build.
 
+`ctest` runs the binaries already on disk; it does not build. Chain the build
+and test commands with `&&` (or run them separately) so a failed build never
+ends in a green test run against stale binaries.
+
 ## Windows (Git Bash, cmd, PowerShell)
 
 The presets compile with `cl`, so they need the Visual Studio developer
@@ -29,16 +33,20 @@ cmd //c "scripts\\with-msvc.cmd cmake --preset windows-msvc-debug -DAURORA_WINDO
 
 ## Linux (WSL2)
 
-Portable CMake and Ninja live under `~/tools` on this machine:
+Run commands through [`scripts/with-wsl.sh`](../../scripts/with-wsl.sh), which
+enters the repo and exports the staged CMake, Ninja, X11, Vulkan, and WSLg
+environment. From the repo root in Git Bash:
 
 ```sh
-export PATH="$HOME/tools/cmake-3.31.6-linux-x86_64/bin:$HOME/tools/ninja-bin:$PATH"
 export WSL_UTF8=1   # keeps wsl.exe output readable from Windows shells
-cd /mnt/e/dsh/01-engines/Aurora
-cmake --preset linux-gcc-debug
-cmake --build --preset linux-gcc-debug
-ctest --preset linux-gcc-debug
+wsl -e bash scripts/with-wsl.sh cmake --preset linux-gcc-debug
+wsl -e bash scripts/with-wsl.sh cmake --build --preset linux-gcc-debug
+wsl -e bash scripts/with-wsl.sh ctest --preset linux-gcc-debug
 ```
+
+The script sets `PATH`, `CMAKE_PREFIX_PATH` (the staged X11 sysroot),
+`VULKAN_SDK`, `VK_LAYER_PATH`, `LD_LIBRARY_PATH`, and `DISPLAY`, so a fresh
+configure and the validation layer work without repeating them.
 
 The window backend and the X11 Vulkan surface need the X11 development
 headers. When `sudo` needs a password, stage them without root instead:
@@ -52,24 +60,24 @@ ln -sf /usr/lib/x86_64-linux-gnu/libX11.so.6 \
     "$HOME/tools/x11-sysroot/usr/lib/x86_64-linux-gnu/libX11.so"
 ```
 
-Then add `-DCMAKE_PREFIX_PATH="$HOME/tools/x11-sysroot/usr"` to the configure
-step. Installing `libx11-dev` system-wide is equivalent and preferable once a
+If you run CMake outside the wrapper, pass
+`-DCMAKE_PREFIX_PATH="$HOME/tools/x11-sysroot/usr"` to the configure step.
+Installing `libx11-dev` system-wide is equivalent and preferable once a
 password is available.
 
-Real-window tests run under WSLg (`DISPLAY=:0`):
+Real-window tests are opt-in and run under WSLg:
 
 ```sh
-cmake --preset linux-gcc-debug -DAURORA_WINDOW_TESTS=ON
-cmake --build --preset linux-gcc-debug
-ctest --preset linux-gcc-debug
+wsl -e bash scripts/with-wsl.sh cmake --preset linux-gcc-debug -DAURORA_WINDOW_TESTS=ON
+wsl -e bash scripts/with-wsl.sh cmake --build --preset linux-gcc-debug
+wsl -e bash scripts/with-wsl.sh ctest --preset linux-gcc-debug
 ```
 
 They open real X11 windows, so they need the WSLg display rather than a pure
 `wsl -e` build shell without one.
 
-Use absolute paths, and wrap one-shot invocations as
-`wsl -e bash -lc '<commands>'`. The WSL build touches the same source tree;
-see [parallel-work.md](parallel-work.md) before running two agents.
+The WSL build touches the same source tree; see
+[parallel-work.md](parallel-work.md) before running two agents.
 
 ## Vulkan development files (staged 2026-11-28)
 
@@ -102,8 +110,9 @@ machine has a discrete NVIDIA GTX 1060.
 
 `libvulkan-dev` and `vulkan-validationlayers` are staged under
 `~/tools/vulkan-sysroot`; `~/tools/VulkanSDK` exposes them in the layout
-FindVulkan expects (`include/` and `lib/libvulkan.so`). Export `VULKAN_SDK`
-before configuring. To run with the validation layer active:
+FindVulkan expects (`include/` and `lib/libvulkan.so`). The WSL wrapper sets
+`VULKAN_SDK`, `VK_LAYER_PATH`, and `LD_LIBRARY_PATH`. To run outside the
+wrapper:
 
 ```sh
 export VULKAN_SDK="$HOME/tools/VulkanSDK"
@@ -113,10 +122,10 @@ export LD_LIBRARY_PATH="$HOME/tools/vulkan-sysroot/usr/lib/x86_64-linux-gnu${LD_
 
 WSL has lavapipe (CPU Vulkan) rather than a discrete GPU. The engine creates
 its surface from the X11 window and renders through lavapipe, so the Viewer
-and `viewer_window_acceptance` run under WSLg once the runtime environment
-above is exported. The acceptance check samples the presented clear colour
-with `XGetImage`, like the Windows check, and also verifies the
-selected-device log, the resize, the exit code, and both output streams.
+and `viewer_window_acceptance` run under WSLg through the wrapper. The
+acceptance check samples the presented clear colour with `XGetImage`, like the
+Windows check, and also verifies the selected-device log, the resize, the exit
+code, and both output streams.
 
 ## Formatting
 

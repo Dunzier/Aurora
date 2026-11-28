@@ -12,6 +12,10 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### Code standards
+
+Judgement calls live in `CODING_STANDARDS.md`; mechanical rules are enforced by the build, format check, CTest, and the public-header test.
+
 ## Agent operations
 
 ### Environment

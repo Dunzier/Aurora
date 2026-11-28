@@ -135,6 +135,11 @@ if(BUILD_TESTING)
 
     add_test(NAME aurora_tests COMMAND aurora_tests)
 
+    # Real-window tests run with the validation layer in debug builds. Fail the
+    # test if the layer reported anything, whichever stream it printed to.
+    set_tests_properties(aurora_tests PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Validation Error;VUID-")
+
     add_test(NAME viewer_prints_version
         COMMAND ${CMAKE_COMMAND}
             -DAURORA_VIEWER=$<TARGET_FILE:aurora-viewer>

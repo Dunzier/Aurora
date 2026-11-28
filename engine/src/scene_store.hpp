@@ -1,0 +1,72 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "asset/loader.hpp"
+
+namespace aurora::detail {
+
+struct SceneData {
+    asset::LoadedScene data;
+};
+
+// Owns the CPU side of every scene. Scene IDs are allocated monotonically and
+// never reused, including across shutdown. Node and mesh handles pack the
+// owning scene ID into their high 32 bits so a handle can be validated against
+// the scene that owns it.
+class SceneStore {
+public:
+    static constexpr std::uint64_t kMaxSceneId = 0xFFFFFFFFULL;
+
+    [[nodiscard]] static constexpr std::uint64_t encode_node(std::uint64_t scene_id,
+                                                             std::size_t index) noexcept {
+        return (scene_id << 32U) | (static_cast<std::uint64_t>(index) + 1U);
+    }
+
+    [[nodiscard]] static constexpr std::uint64_t encode_mesh(std::uint64_t scene_id,
+                                                             std::size_t index) noexcept {
+        return (scene_id << 32U) | static_cast<std::uint64_t>(index);
+    }
+
+    [[nodiscard]] static constexpr std::uint64_t scene_of(std::uint64_t handle) noexcept {
+        return handle >> 32U;
+    }
+
+    // The node index encoded in a node handle, or kInvalidIndex when the low
+    // word is zero (an invalid or foreign handle).
+    static constexpr std::size_t kInvalidIndex = static_cast<std::size_t>(-1);
+
+    [[nodiscard]] static constexpr std::size_t node_of(std::uint64_t handle) noexcept {
+        const std::uint64_t low = handle & 0xFFFFFFFFULL;
+        return low == 0 ? kInvalidIndex : static_cast<std::size_t>(low - 1U);
+    }
+
+    [[nodiscard]] static constexpr std::size_t mesh_of(std::uint64_t handle) noexcept {
+        return static_cast<std::size_t>(handle & 0xFFFFFFFFULL);
+    }
+
+    // Allocates a scene ID and stores an empty scene. Returns false when the ID
+    // space is exhausted, which cannot happen in practice.
+    [[nodiscard]] bool create(std::uint64_t& id, std::string& error);
+
+    void erase(std::uint64_t id) noexcept;
+    [[nodiscard]] bool exists(std::uint64_t id) const noexcept;
+
+    [[nodiscard]] SceneData* find(std::uint64_t id) noexcept;
+    [[nodiscard]] const SceneData* find(std::uint64_t id) const noexcept;
+
+    [[nodiscard]] std::vector<std::uint64_t> ids() const;
+
+    // Empties the store without resetting the ID counter.
+    void clear() noexcept;
+
+private:
+    std::unordered_map<std::uint64_t, SceneData> scenes_;
+    std::uint64_t next_id_ = 1;
+};
+
+}  // namespace aurora::detail

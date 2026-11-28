@@ -1,0 +1,64 @@
+#pragma once
+
+#include <cstdint>
+
+namespace aurora {
+
+class Engine;
+
+// Opaque references to engine-owned scene objects. Default-constructed handles
+// are invalid; the only way to obtain a valid one is from the Engine. Scene IDs
+// are never reused, and node and mesh handles encode their owning scene, so a
+// handle becomes invalid when its scene is destroyed or the engine shuts down.
+class SceneHandle {
+public:
+    constexpr SceneHandle() noexcept = default;
+
+    friend constexpr bool operator==(const SceneHandle&, const SceneHandle&) noexcept = default;
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
+        return value_ != 0;
+    }
+
+private:
+    constexpr explicit SceneHandle(std::uint64_t value) noexcept : value_(value) {}
+
+    std::uint64_t value_ = 0;
+
+    friend class Engine;
+};
+
+class NodeHandle {
+public:
+    constexpr NodeHandle() noexcept = default;
+
+    friend constexpr bool operator==(const NodeHandle&, const NodeHandle&) noexcept = default;
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
+        return value_ != 0;
+    }
+
+private:
+    constexpr explicit NodeHandle(std::uint64_t value) noexcept : value_(value) {}
+
+    std::uint64_t value_ = 0;
+
+    friend class Engine;
+};
+
+class MeshHandle {
+public:
+    constexpr MeshHandle() noexcept = default;
+
+    friend constexpr bool operator==(const MeshHandle&, const MeshHandle&) noexcept = default;
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
+        return value_ != 0;
+    }
+
+private:
+    constexpr explicit MeshHandle(std::uint64_t value) noexcept : value_(value) {}
+
+    std::uint64_t value_ = 0;
+
+    friend class Engine;
+};
+
+}  // namespace aurora

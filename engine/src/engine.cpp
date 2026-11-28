@@ -1,8 +1,52 @@
 #include <aurora/engine.hpp>
 
+#include <aurora/log.hpp>
+
+#include <filesystem>
+#include <utility>
+
+#include "asset/loader.hpp"
+#include "scene_store.hpp"
 #include "vulkan_engine.hpp"
 
 namespace aurora {
+namespace {
+
+std::filesystem::path path_from_utf8(std::string_view text) {
+    return std::filesystem::path(
+        std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
+detail::SceneData* find_scene(detail::SceneStore& store, std::uint64_t scene_id) noexcept {
+    return scene_id == 0 ? nullptr : store.find(scene_id);
+}
+
+const detail::SceneData* find_scene(const detail::SceneStore& store,
+                                    std::uint64_t scene_id) noexcept {
+    return scene_id == 0 ? nullptr : store.find(scene_id);
+}
+
+bool node_belongs_to(const detail::SceneStore& store, std::uint64_t scene_id,
+                     std::uint64_t node_value) noexcept {
+    if (node_value == 0 || detail::SceneStore::scene_of(node_value) != scene_id) {
+        return false;
+    }
+    const detail::SceneData* data = find_scene(store, scene_id);
+    const std::size_t index = detail::SceneStore::node_of(node_value);
+    return data != nullptr && index != detail::SceneStore::kInvalidIndex &&
+           index < data->data.nodes.size();
+}
+
+bool mesh_belongs_to(const detail::SceneStore& store, std::uint64_t scene_id,
+                     std::uint64_t mesh_value) noexcept {
+    if (mesh_value == 0 || detail::SceneStore::scene_of(mesh_value) != scene_id) {
+        return false;
+    }
+    const detail::SceneData* data = find_scene(store, scene_id);
+    return data != nullptr && detail::SceneStore::mesh_of(mesh_value) < data->data.meshes.size();
+}
+
+}  // namespace
 
 std::string_view to_string(EngineStatus status) noexcept {
     switch (status) {
@@ -18,6 +62,10 @@ std::string_view to_string(EngineStatus status) noexcept {
             return "unsupported platform";
         case EngineStatus::VulkanError:
             return "Vulkan error";
+        case EngineStatus::IoError:
+            return "I/O error";
+        case EngineStatus::AssetError:
+            return "asset error";
     }
     return "unknown engine status";
 }
@@ -36,6 +84,232 @@ std::string_view to_string(DeviceType type) noexcept {
             return "CPU device";
     }
     return "unknown device type";
+}
+
+Engine::Engine() : scenes_(std::make_unique<detail::SceneStore>()) {}
+
+Engine::~Engine() = default;
+
+void Engine::shutdown() noexcept {
+    release_all_scenes();
+    shutdown_impl();
+}
+
+EngineStatus Engine::create_scene(SceneHandle& scene, std::string& error) {
+    error.clear();
+    scene = SceneHandle{};
+    std::uint64_t id = 0;
+    if (!scenes_->create(id, error)) {
+        return EngineStatus::InvalidArgument;
+    }
+    scene = SceneHandle{id};
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::destroy_scene(SceneHandle scene, std::string& error) {
+    error.clear();
+    if (scene.value_ == 0 || !scenes_->exists(scene.value_)) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    release_scene(scene.value_);
+    scenes_->erase(scene.value_);
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::load_scene(std::string_view path, SceneHandle& scene, std::string& error) {
+    error.clear();
+    scene = SceneHandle{};
+    if (path.empty()) {
+        error = "scene path is empty";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!is_initialized()) {
+        error = "load_scene requires initialize";
+        return EngineStatus::NotInitialized;
+    }
+
+    asset::LoadedScene loaded;
+    const asset::LoadStatus status = asset::load_scene_file(path_from_utf8(path), loaded, error);
+    if (status == asset::LoadStatus::IoError) {
+        error = "cannot load scene '" + std::string(path) + "': " + error;
+        return EngineStatus::IoError;
+    }
+    if (status == asset::LoadStatus::AssetError) {
+        error = "cannot load scene '" + std::string(path) + "': " + error;
+        return EngineStatus::AssetError;
+    }
+
+    std::uint64_t id = 0;
+    if (!scenes_->create(id, error)) {
+        return EngineStatus::InvalidArgument;
+    }
+    detail::SceneData* stored = scenes_->find(id);
+    stored->data = std::move(loaded);
+
+    std::string upload_error;
+    const EngineStatus upload_status = upload_scene(id, stored->data, upload_error);
+    if (upload_status != EngineStatus::Ok) {
+        release_scene(id);
+        scenes_->erase(id);
+        error = upload_error;
+        return upload_status;
+    }
+
+    Logger logger;
+    for (const std::string& warning : stored->data.warnings) {
+        logger.warning("scene warning: " + warning);
+    }
+
+    scene = SceneHandle{id};
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::create_node(SceneHandle scene, NodeHandle parent, NodeHandle& node,
+                                 std::string& error) {
+    // Copy the parent before clearing the output so callers may pass the same
+    // variable as parent and output.
+    const NodeHandle parent_handle = parent;
+    error.clear();
+    node = NodeHandle{};
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+
+    std::size_t parent_index = detail::SceneStore::kInvalidIndex;
+    if (parent_handle.value_ != 0) {
+        if (detail::SceneStore::scene_of(parent_handle.value_) != scene.value_) {
+            error = "the parent node handle belongs to a different scene";
+            return EngineStatus::InvalidArgument;
+        }
+        parent_index = detail::SceneStore::node_of(parent_handle.value_);
+        if (parent_index == detail::SceneStore::kInvalidIndex ||
+            parent_index >= data->data.nodes.size()) {
+            error = "the parent node handle is invalid or stale";
+            return EngineStatus::InvalidArgument;
+        }
+    }
+
+    if (data->data.nodes.size() >= 0xFFFFFFFEULL) {
+        error = "the scene cannot hold more nodes";
+        return EngineStatus::InvalidArgument;
+    }
+    const std::size_t index = data->data.nodes.size();
+    asset::LoadedNode created;
+    created.parent =
+        parent_index == detail::SceneStore::kInvalidIndex ? -1 : static_cast<int>(parent_index);
+    data->data.nodes.push_back(std::move(created));
+    if (parent_index == detail::SceneStore::kInvalidIndex) {
+        data->data.roots.push_back(static_cast<int>(index));
+    } else {
+        data->data.nodes[parent_index].children.push_back(static_cast<int>(index));
+    }
+
+    node = NodeHandle{detail::SceneStore::encode_node(scene.value_, index)};
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::set_node_transform(SceneHandle scene, NodeHandle node,
+                                        const Transform& transform, std::string& error) {
+    error.clear();
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (detail::SceneStore::scene_of(node.value_) != scene.value_) {
+        error = "the node handle belongs to a different scene";
+        return EngineStatus::InvalidArgument;
+    }
+    const std::size_t index = detail::SceneStore::node_of(node.value_);
+    if (index == detail::SceneStore::kInvalidIndex || index >= data->data.nodes.size()) {
+        error = "the node handle is invalid or stale";
+        return EngineStatus::InvalidArgument;
+    }
+    data->data.nodes[index].local = transform;
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::attach_mesh(SceneHandle scene, NodeHandle node, MeshHandle mesh,
+                                 std::string& error) {
+    error.clear();
+    if (!node_belongs_to(*scenes_, scene.value_, node.value_)) {
+        error = "the node handle is invalid, stale, or belongs to a different scene";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!mesh_belongs_to(*scenes_, scene.value_, mesh.value_)) {
+        error = "the mesh handle is invalid, stale, or belongs to a different scene";
+        return EngineStatus::InvalidArgument;
+    }
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    const std::size_t node_index = detail::SceneStore::node_of(node.value_);
+    data->data.nodes[node_index].mesh = static_cast<int>(detail::SceneStore::mesh_of(mesh.value_));
+    return EngineStatus::Ok;
+}
+
+std::vector<MeshHandle> Engine::meshes(SceneHandle scene) const noexcept {
+    std::vector<MeshHandle> result;
+    const detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        return result;
+    }
+    result.reserve(data->data.meshes.size());
+    for (std::size_t index = 0; index < data->data.meshes.size(); ++index) {
+        result.push_back(MeshHandle{detail::SceneStore::encode_mesh(scene.value_, index)});
+    }
+    return result;
+}
+
+NodeHandle Engine::active_camera(SceneHandle scene) const noexcept {
+    const detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr || data->data.active_camera < 0 ||
+        static_cast<std::size_t>(data->data.active_camera) >= data->data.nodes.size()) {
+        return NodeHandle{};
+    }
+    return NodeHandle{detail::SceneStore::encode_node(
+        scene.value_, static_cast<std::size_t>(data->data.active_camera))};
+}
+
+EngineStatus Engine::render_scene(SceneHandle scene, std::string& error) {
+    error.clear();
+    if (!is_initialized()) {
+        error = "render_scene requires initialize";
+        return EngineStatus::NotInitialized;
+    }
+    const detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    return render_scene_data(scene.value_, data->data, error);
+}
+
+bool Engine::is_initialized() const noexcept {
+    return false;
+}
+
+EngineStatus Engine::upload_scene(std::uint64_t, const asset::LoadedScene&, std::string&) {
+    return EngineStatus::Ok;
+}
+
+void Engine::release_scene(std::uint64_t) noexcept {}
+
+EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&,
+                                       std::string& error) {
+    error = "this engine backend cannot render scenes";
+    return EngineStatus::UnsupportedPlatform;
+}
+
+void Engine::shutdown_impl() noexcept {}
+
+void Engine::release_all_scenes() noexcept {
+    const std::vector<std::uint64_t> ids = scenes_->ids();
+    for (std::uint64_t id : ids) {
+        release_scene(id);
+    }
+    scenes_->clear();
 }
 
 std::unique_ptr<Engine> Engine::create(std::string& error) {

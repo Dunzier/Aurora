@@ -5,6 +5,7 @@
 #include <aurora/engine.hpp>
 #include <aurora/log.hpp>
 #include <aurora/math.hpp>
+#include <aurora/scene.hpp>
 #include <aurora/version.hpp>
 #include <aurora/window.hpp>
 

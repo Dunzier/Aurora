@@ -1,16 +1,29 @@
 #pragma once
 
+#include <aurora/math.hpp>
+#include <aurora/scene.hpp>
 #include <aurora/window.hpp>
 
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace aurora {
 
+namespace asset {
+struct LoadedScene;
+}
+
+namespace detail {
+class SceneStore;
+}
+
 // Outcome of an engine lifecycle call. Operational failures are reported as
 // statuses with a descriptive error string rather than signalled as exceptions.
+// IoError marks a filesystem failure and AssetError a malformed or unsupported
+// asset; both carry the detail in the error string.
 enum class EngineStatus {
     Ok,
     InvalidArgument,
@@ -18,6 +31,8 @@ enum class EngineStatus {
     AlreadyInitialized,
     UnsupportedPlatform,
     VulkanError,
+    IoError,
+    AssetError,
 };
 
 [[nodiscard]] std::string_view to_string(EngineStatus status) noexcept;
@@ -66,10 +81,10 @@ struct EngineDesc {
 // Vulkan types never appear in this interface.
 class Engine {
 public:
-    Engine() = default;
+    Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
-    virtual ~Engine() = default;
+    virtual ~Engine();
 
     // Creates an uninitialized engine. Returns nullptr and fills `error` when
     // no engine backend exists on this platform.
@@ -92,12 +107,72 @@ public:
     // frame. A negative dimension is invalid and returns InvalidArgument.
     [[nodiscard]] virtual EngineStatus resize(WindowSize size, std::string& error) = 0;
 
-    // Releases every Vulkan object. Safe before initialize and safe to call
-    // more than once.
-    virtual void shutdown() noexcept = 0;
+    // Renders one imported scene: clears the swapchain, draws the scene's
+    // meshes with the active camera, and presents. It follows the same
+    // acquire/present, resize, and minimize behaviour as render_frame. The
+    // scene must belong to this engine. A scene without an active camera
+    // renders only the clear colour.
+    [[nodiscard]] virtual EngineStatus render_scene(SceneHandle scene, std::string& error);
+
+    // Scene creation is CPU-side and legal before initialize. Each call
+    // assigns a fresh scene ID; IDs are never reused.
+    [[nodiscard]] virtual EngineStatus create_scene(SceneHandle& scene, std::string& error);
+
+    // Releases a scene and makes its scene, node, and mesh handles invalid.
+    // Legal before initialize and after initialize.
+    [[nodiscard]] virtual EngineStatus destroy_scene(SceneHandle scene, std::string& error);
+
+    // Loads a .gltf or .glb asset synchronously and adopts its default scene.
+    // Requires an initialized engine. Returns IoError for filesystem failures
+    // and AssetError for malformed or unsupported assets; a failed load leaves
+    // the output handle invalid and allocates no scene.
+    [[nodiscard]] virtual EngineStatus load_scene(std::string_view path, SceneHandle& scene,
+                                                  std::string& error);
+
+    // Creates a node under `parent`, or at the scene root when `parent` is
+    // invalid. The new node handle is filled on success.
+    [[nodiscard]] virtual EngineStatus create_node(SceneHandle scene, NodeHandle parent,
+                                                   NodeHandle& node, std::string& error);
+
+    // Assigns a node's local TRS transform. Parent and child transforms compose
+    // as parent * child.
+    [[nodiscard]] virtual EngineStatus set_node_transform(SceneHandle scene, NodeHandle node,
+                                                          const Transform& transform,
+                                                          std::string& error);
+
+    // Attaches an imported mesh to a node, replacing any mesh already there.
+    // Meshes and nodes must belong to the same scene.
+    [[nodiscard]] virtual EngineStatus attach_mesh(SceneHandle scene, NodeHandle node,
+                                                   MeshHandle mesh, std::string& error);
+
+    // Every mesh imported into the scene, including meshes no node uses yet.
+    // Invalid scenes return an empty list.
+    [[nodiscard]] virtual std::vector<MeshHandle> meshes(SceneHandle scene) const noexcept;
+
+    // The scene's active camera node, or an invalid handle when it has none.
+    [[nodiscard]] virtual NodeHandle active_camera(SceneHandle scene) const noexcept;
+
+    // Releases every Vulkan object and every scene. Safe before initialize and
+    // safe to call more than once. Scene, node, and mesh handles become invalid.
+    void shutdown() noexcept;
 
     // The device selected by initialize; empty until initialization succeeds.
     [[nodiscard]] virtual const DeviceInfo& device() const noexcept = 0;
+
+private:
+    // Backend hooks. The CPU scene store stays private so consumers only see
+    // opaque handles and the scene operations above.
+    [[nodiscard]] virtual bool is_initialized() const noexcept;
+    [[nodiscard]] virtual EngineStatus
+    upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene, std::string& error);
+    virtual void release_scene(std::uint64_t scene_id) noexcept;
+    [[nodiscard]] virtual EngineStatus
+    render_scene_data(std::uint64_t scene_id, const asset::LoadedScene& scene, std::string& error);
+    virtual void shutdown_impl() noexcept;
+
+    void release_all_scenes() noexcept;
+
+    std::unique_ptr<detail::SceneStore> scenes_;
 };
 
 }  // namespace aurora

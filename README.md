@@ -1,8 +1,8 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. On Windows and Linux/X11 (including WSLg) the Viewer shows a continuously cleared window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
+Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. It owns a retained scene of nodes, meshes, materials, textures, and cameras, and displays glTF 2.0.1 assets with unlit base colour, a depth buffer, and a hand-written PNG/baseline JPEG decoder. On Windows and Linux/X11 (including WSLg) the Viewer loads a scene (the bundled BoxTextured sample by default), renders it in a window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
 
-The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
+The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)). Committed sample assets and test fixtures are attributed in [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) and [tests/fixtures/ATTRIBUTION.md](tests/fixtures/ATTRIBUTION.md).
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@ The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions 
 - Ninja 1.11 or newer (bundled with Visual Studio, CMake, or installed separately).
 - An MSVC developer environment: the presets compile with `cl`, so run the commands below from the **x64 Native Tools Command Prompt for VS 2022**, or call
   `VC\Auxiliary\Build\vcvars64.bat` first.
-- The [LunarG Vulkan SDK](https://vulkan.lunarg.com/) 1.3 or newer, with `VULKAN_SDK` set to its install directory. CMake uses it to find the Vulkan headers and the loader import library. Debug builds enable the Khronos validation layer when the SDK provides it.
+- The [LunarG Vulkan SDK](https://vulkan.lunarg.com/) 1.3 or newer, with `VULKAN_SDK` set to its install directory. CMake uses it to find the Vulkan headers and the loader import library, and `glslc` from its `Bin` directory compiles the scene shaders at build time. Debug builds enable the Khronos validation layer when the SDK provides it.
 
 ### Linux
 
@@ -25,12 +25,13 @@ Tested on Ubuntu 24.04 with GCC 13.
 - Ninja.
 - X11 development headers and library.
 - Vulkan development headers and loader. The Khronos validation layer is optional but recommended for debug runs.
+- `glslc` (the shader compiler from shaderc) to compile the scene shaders at build time.
 
 ```sh
-sudo apt install build-essential cmake ninja-build libx11-dev libvulkan-dev vulkan-validationlayers
+sudo apt install build-essential cmake ninja-build libx11-dev libvulkan-dev vulkan-validationlayers glslc
 ```
 
-The window helper and the Vulkan surface use X11 (Xlib), so the X11 development headers are required.
+The window helper and the Vulkan surface use X11 (Xlib), so the X11 development headers are required. On Windows the Vulkan SDK bundles `glslc`; on Linux it comes from the `glslc` package or a shaderc build. Shader compilation happens at build time and the resulting SPIR-V is embedded in the library, so no shader files are read at runtime.
 
 ## Build and test
 
@@ -66,14 +67,23 @@ For release, substitute `linux-gcc-release` in all three commands.
 
 ### Run the Viewer
 
+Run the Viewer from the repository root so its bundled sample resolves:
+
 ```sh
 ./build/windows-msvc-debug/aurora-viewer.exe   # Windows
 ./build/linux-gcc-debug/aurora-viewer           # Linux
 ```
 
-On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.1.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, and clears the window continuously with FIFO (vsync) presentation. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0.
+With no argument the Viewer loads `assets/BoxTextured/glTF-Binary/BoxTextured.glb`. Pass a positional path to inspect your own asset:
 
-On Linux/X11 (including WSLg) the Viewer does the same through the Vulkan driver behind the display, including lavapipe on WSL: it logs the selected device, clears the window, reports resizes, and exits with status 0 on close. It needs a reachable X display; without one the Viewer reports that the display could not be opened and exits non-zero.
+```sh
+./build/windows-msvc-debug/aurora-viewer.exe path/to/scene.glb     # Windows
+./build/linux-gcc-debug/aurora-viewer path/to/scene.gltf           # Linux
+```
+
+On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.1.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device and scene path, and renders the scene continuously with FIFO (vsync) presentation. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
+
+On Linux/X11 (including WSLg) the Viewer does the same through the Vulkan driver behind the display, including lavapipe on WSL. It needs a reachable X display; without one the Viewer reports that the display could not be opened and exits non-zero.
 
 Pass `--version` to print the Aurora version and exit with status 0 without opening a window:
 
@@ -87,7 +97,7 @@ Warnings in Aurora's own code are build errors by default. For local experimenta
 
 ### Run the smoke check
 
-`aurora-smoke` is the non-interactive acceptance check for the real Vulkan path. It opens a visible window, initializes the engine, renders a fixed number of frames, requests a client-size change, forwards the observed size to the engine, renders again, shuts down, then initializes and shuts down a second time. It exits 0 only when every step succeeds and logs the failing step otherwise:
+`aurora-smoke` is the non-interactive acceptance check for the real Vulkan path. Run it from the repository root. It opens a visible window, initializes the engine, loads the generated solid-colour fixture `assets/fixtures/solid.glb`, renders a fixed number of frames, requests a client-size change, forwards the observed size to the engine, renders again, shuts down, then initializes, loads the scene again, renders one frame, and shuts down a second time. It exits 0 only when every step succeeds and logs the failing step otherwise:
 
 ```sh
 ./build/windows-msvc-debug/aurora-smoke.exe   # Windows
@@ -104,19 +114,30 @@ ctest --preset windows-msvc-debug -R smoke_run
 
 On Linux, substitute `linux-gcc-debug`; the WSL wrapper sets the display and layer path. This stays local: CI leaves `AURORA_WINDOW_TESTS` off, builds the executable, and does not run it.
 
+## Scenes and assets
+
+The public scene API lives in [`engine/include/aurora/scene.hpp`](engine/include/aurora/scene.hpp). `SceneHandle`, `NodeHandle`, and `MeshHandle` are opaque 64-bit values; default-constructed handles are invalid, scene IDs are never reused, and a handle becomes invalid when its scene is destroyed or the engine shuts down. `Engine` creates and destroys scenes, creates nodes at the root or under a parent, assigns a node's local `Transform` (T * R * S), attaches an imported mesh, enumerates the scene's meshes, reports the active camera node, and renders the scene with `render_scene`. Scene creation, node creation, transforms, and mesh attachment are CPU-side and legal before `initialize`; `load_scene` and `render_scene` require an initialized engine. `render_frame` remains the clear-only path.
+
+The importer accepts glTF 2.0.1 as GLB or `.gltf` with sidecar resources or base64 data URIs. It supports the default scene, node TRS and decomposable matrices, indexed and non-indexed triangles with u8/u16/u32 indices, sparse accessors, POSITION, TEXCOORD_0/1 selected by the material, COLOR_0, base-colour factor/texture, OPAQUE/MASK alpha, double-sided materials, sampler wrap/filter modes, and perspective or orthographic cameras. When an asset has no camera the loader synthesizes one framed to the scene bounds. Unknown properties and unused extensions are ignored; an `extensionsRequired` entry is rejected. Network, absolute, and authority URIs are rejected, as are paths that escape the asset directory.
+
+PNG textures support 8-bit colour types 0/2/3/4/6, non-interlaced scanlines, filter types 0-4, PLTE/tRNS, multiple IDAT chunks, and zlib/DEFLATE with CRC and Adler-32 checks. Baseline JPEG textures support SOF0, Huffman coding, 8-bit precision, one or three components, 4:2:0/4:2:2/4:4:4 sampling, restart markers, and YCbCr-to-RGB. 16-bit and Adam7 PNG, progressive/arithmetic/12-bit/four-component JPEG, BLEND alpha, and animations/skins/morph targets are out of M2 and are rejected or ignored with a descriptive warning. A texture that fails to load or decode degrades to the material's base-colour factor instead of failing the asset; structural failures and filesystem failures are reported as `AssetError` and `IoError` respectively.
+
 ## Repository layout
 
 ```
 engine/include/aurora/   public headers — the product's API
 engine/src/              engine implementation
+engine/shaders/          GLSL compiled to embedded SPIR-V at build time
 platform/win32/          Win32 window backend
 platform/x11/            X11 window backend
 viewer/                  reference application
 smoke/                   non-interactive acceptance executable
-tests/                   unit tests and the hand-written test harness
+assets/                  committed glTF samples, acceptance fixture, attribution
+tests/                   unit tests, decoder fixtures, acceptance drivers
 scripts/                 agent build, format, and worktree helpers
+cmake/                   CMake helper scripts (SPIR-V embedding)
 CMakePresets.json        configure, build, and test presets
-docs/                    ADRs, roadmap, milestone briefs
+docs/                    ADRs, roadmap, milestone briefs, research notes
 ```
 
 ## Math conventions
@@ -135,7 +156,7 @@ Aurora's hand-written math library lives in [`engine/include/aurora/math.hpp`](e
 
 Tests use a hand-written harness in [`tests/harness.hpp`](tests/harness.hpp) — registration via `AURORA_TEST`, assertions via `CHECK`, `CHECK_EQ`, `CHECK_STR_EQ`, and `CHECK_NEAR` — with no third-party test framework. The math tests add tolerance comparisons for vectors, matrices, and quaternions in [`tests/math_test_utils.hpp`](tests/math_test_utils.hpp). `ctest` runs the unit-test executable; inside it, every registered test runs and a non-zero exit status reports failure.
 
-The engine facade's lifecycle contract — statuses and descriptive errors, invalid input, frame and resize before initialization, and idempotent shutdown — is tested headlessly, without a GPU; the zero-size minimize contract is covered by the real-window tests. A compile-time check ([`tests/public_headers_test.cpp`](tests/public_headers_test.cpp)) includes only Aurora's public headers and fails the build if Vulkan's headers leak into them.
+The engine facade's lifecycle contract — statuses and descriptive errors, invalid input, frame and resize before initialization, and idempotent shutdown — is tested headlessly, without a GPU; the zero-size minimize contract is covered by the real-window tests. The internal asset importer is tested directly through its own seam: the JSON parser, GLB container, glTF object model, accessor/sparse validation, PNG and JPEG decoders, loader policy, and warning/degradation behaviour all run headlessly against committed fixture bytes. The public scene API is tested through `Engine`: handle validity and staleness, scene and node creation and destruction, foreign handles, pre-initialization use, asset loading through a headless engine, and shutdown invalidation. A compile-time check ([`tests/public_headers_test.cpp`](tests/public_headers_test.cpp)) includes only Aurora's public headers and fails the build if Vulkan or platform headers leak into them.
 
 Real-window tests are opt-in because they need a desktop and CI has none:
 
@@ -145,10 +166,10 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render frames, resize the window twice (recreating the swapchain), resize it once without notifying the engine (exercising out-of-date recovery), minimize and restore it, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, and re-initialize after shutdown. With the option on, CTest also runs `viewer_window_acceptance` and the `smoke_run` acceptance executable. The Windows check drives the real Viewer from PowerShell: it waits for its window, resizes it, samples the cleared pixels across the new surface, moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented clear colour, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. The Viewer's event-loop tests use a fake window and a fake engine and always run.
+On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render frames, resize the window twice (recreating the swapchain), resize it once without notifying the engine (exercising out-of-date recovery), minimize and restore it, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. They also load and render BoxTextured through the real Vulkan pipeline, including a swapchain recreation, and verify invalid scene handles. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, re-initialize after shutdown, and load and render a scene. With the option on, CTest also runs `viewer_window_acceptance` and the `smoke_run` acceptance executable. The Windows check drives the real Viewer from PowerShell with the generated solid-colour fixture: it waits for its window, resizes it, samples the centre of the presented scene (expected sRGB red), moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented scene centre, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. The Viewer's event-loop and option-parsing tests use a fake window and a fake engine and always run.
 
 Debug builds enable the Khronos validation layer when the loader can find it; set `VK_LAYER_PATH` to the SDK's layer directory to run the real-window tests validation-clean.
 
 ## Continuous integration
 
-GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Windows job installs the LunarG Vulkan SDK with Chocolatey and exports `VULKAN_SDK`; the Linux job installs `libx11-dev`, `libvulkan-dev`, and `vulkan-validationlayers`. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks and the smoke executable run locally, and CI builds the smoke executable without running it.
+GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Windows job installs the LunarG Vulkan SDK with Chocolatey and exports `VULKAN_SDK`, which provides both the Vulkan headers and `glslc`; the Linux job installs `libx11-dev`, `libvulkan-dev`, `vulkan-validationlayers`, and `glslc`. The build compiles and embeds the scene shaders on both platforms. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. A separate job runs the pinned Khronos glTF Validator (`2.0.0-dev.3.10`) over every committed asset and generated fixture. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks and the smoke executable run locally, and CI builds the smoke executable without running it.

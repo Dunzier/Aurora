@@ -11,13 +11,45 @@ The real-time rendering engine this repository builds, shipped as a C++ library.
 The retained hierarchy of nodes owned by Aurora and rendered by it. Users build and mutate scenes through the public API.
 _Avoid_: World, level
 
+**Asset**:
+A glTF 2.0.1 document (GLB or .gltf with sidecar resources) that the importer validates and turns into a Scene's nodes, Meshes, Materials, Textures, and Cameras.
+_Avoid_: Model, file
+
 **Node**:
 An element of a Scene with a parent, a local transform, and zero or more components.
 _Avoid_: Entity, object
 
 **Component**:
-Typed data attached to a Node: a mesh, a material binding, a light, or a camera.
+Typed data attached to a Node: a mesh, a camera, or a light. A Material is not a component; each Primitive binds one.
 _Avoid_: Behavior, system
+
+**Mesh**:
+An engine-owned geometry asset made of one or more Primitives. A Node references a Mesh through a mesh Component.
+_Avoid_: Model, object
+
+**Primitive**:
+A drawable piece of a Mesh: a single geometry stream with exactly one Material bound to it.
+_Avoid_: Submesh, draw call
+
+**Material**:
+The surface appearance bound to a Primitive: base color, the other metallic-roughness inputs, and the Textures they reference.
+_Avoid_: Shader, surface
+
+**Texture**:
+An Image together with the Sampler state used to read it. Materials reference Textures.
+_Avoid_: Map, material
+
+**Image**:
+Decoded pixel data owned by the engine and referenced by a Texture.
+_Avoid_: Bitmap, picture
+
+**Sampler**:
+The filtering and wrapping state a Texture applies when reading its Image.
+_Avoid_: Filter, state
+
+**Camera**:
+A Node component describing a view: projection parameters and the Node transform that positions it. A Scene names one active Camera.
+_Avoid_: View, viewpoint
 
 **Handle**:
 An opaque, user-facing reference to an engine-owned object such as a node, mesh, material, or texture.
@@ -52,7 +84,7 @@ The reference application that links Aurora and renders scenes through it. It is
 _Avoid_: Demo app, editor
 
 **Smoke run**:
-The non-interactive `aurora-smoke` executable. It opens a native window, initializes the engine, renders a fixed number of frames, resizes the window once, renders again, and completes a second initialize/shutdown cycle, reporting success through its exit code.
+The non-interactive `aurora-smoke` executable. It opens a native window, initializes the engine, loads a Scene, renders a fixed number of frames, resizes the window once, renders again, and completes a second initialize/load/render/shutdown cycle, reporting success through its exit code.
 _Avoid_: Test app, demo
 
 **Window**:

@@ -127,13 +127,32 @@ acceptance check samples the presented clear colour with `XGetImage`, like the
 Windows check, and also verifies the selected-device log, the resize, the exit
 code, and both output streams.
 
+## Shader compiler (glslc)
+
+The engine compiles `engine/shaders/*.vert` and `*.frag` with `glslc` at build
+time and embeds the SPIR-V in the library. A missing `glslc` fails the
+configure step. CI gets it from the LunarG SDK on Windows and the `glslc`
+package on Linux.
+
+On this machine both SDKs were staged without root:
+
+- **Windows:** `glslc.exe` and the shaderc DLLs from Google's official shaderc
+  Windows build live in `C:\Users\startover\tools\VulkanSDK\Bin`, next to the
+  validation layer. `find_package(Vulkan)` and CMake's `find_program` both
+  look under `VULKAN_SDK`.
+- **WSL:** Ubuntu's `glslc` and `libshaderc1` packages were extracted into
+  `~/tools/glslc` (`bin/glslc`, `lib/libshaderc.so.1`). `scripts/with-wsl.sh`
+  adds those directories to `PATH` and `LD_LIBRARY_PATH`.
+
 ## Smoke run
 
-`aurora-smoke` is the local acceptance check for the real Vulkan path. It needs
-a display, a Vulkan driver, and the validation environment:
+`aurora-smoke` is the local acceptance check for the real Vulkan path. It loads
+`assets/fixtures/solid.glb`, renders, resizes, then re-initializes, reloads,
+and renders again. Run it from the repository root so the asset path resolves.
+It needs a display, a Vulkan driver, and the validation environment:
 
 ```sh
-# Windows (Git Bash)
+# Windows (Git Bash, from the repository root)
 export VULKAN_SDK='C:\Users\startover\tools\VulkanSDK'
 export VK_LAYER_PATH='C:\Users\startover\tools\VulkanSDK\Bin'
 ./build/windows-msvc-debug/aurora-smoke.exe
@@ -146,6 +165,23 @@ wsl -e bash scripts/with-wsl.sh ./build/linux-gcc-debug/aurora-smoke
 It exits non-zero when any lifecycle step fails. With `AURORA_WINDOW_TESTS=ON`,
 `ctest --preset <preset> -R smoke_run` also runs it and fails on any
 `Validation Error` or `VUID-` line.
+
+## Asset and decoder fixtures
+
+Sample glTF assets live in `assets/` and decoder fixtures in
+`tests/fixtures/`; both are committed with their licences and attribution, so
+tests need no network access. The headless suite reads them through the
+`AURORA_ASSETS_DIR` and `AURORA_TEST_FIXTURES_DIR` compile definitions.
+The generated acceptance fixture is `assets/fixtures/solid.glb`; the Windows
+and X11 drivers launch the Viewer on it and assert the centre pixel is red.
+
+To reproduce the CI validator job locally (development tool, not linked code):
+
+```sh
+wsl -e bash -lc 'mkdir -p /tmp/gltfval && cd /tmp/gltfval && \
+  curl -sSL -o v.tar.xz https://github.com/KhronosGroup/glTF-Validator/releases/download/2.0.0-dev.3.10/gltf_validator-2.0.0-dev.3.10-linux64.tar.xz && \
+  tar -xJf v.tar.xz && cd /mnt/e/dsh/01-engines/Aurora && /tmp/gltfval/gltf_validator -r -a assets/'
+```
 
 ## Formatting
 

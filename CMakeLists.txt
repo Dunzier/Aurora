@@ -61,6 +61,11 @@ if(BUILD_TESTING)
     add_executable(aurora_tests
         tests/log_test.cpp
         tests/main.cpp
+        tests/mat4_test.cpp
+        tests/projection_test.cpp
+        tests/quat_test.cpp
+        tests/transform_test.cpp
+        tests/vec_test.cpp
         tests/version_test.cpp
     )
     target_include_directories(aurora_tests PRIVATE tests)

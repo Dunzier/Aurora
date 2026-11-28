@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 #include <string_view>
@@ -62,6 +64,27 @@ void check_eq(const char* file, int line, const char* expression,
     }
 }
 
+// Floating-point comparison used by CHECK_NEAR and the math test helpers.
+// The tolerance is scale-relative so the same value works near zero and for
+// larger inputs. Non-finite values never compare equal.
+inline bool near(double actual, double expected, double tolerance) noexcept {
+    const double magnitude = std::max({1.0, std::abs(actual), std::abs(expected)});
+    return std::isfinite(actual) && std::isfinite(expected) &&
+           std::abs(actual - expected) <= tolerance * magnitude;
+}
+
+inline void check_near(const char* file, int line, const char* expression,
+                       double actual, double expected, double tolerance) {
+    if (!near(actual, expected, tolerance)) {
+        std::ostringstream detail;
+        detail << expression << '\n'
+               << "  actual:    " << actual << '\n'
+               << "  expected:  " << expected << '\n'
+               << "  tolerance: " << tolerance;
+        report_failure(file, line, detail.str());
+    }
+}
+
 inline int run_all() {
     std::printf("Running %zu test(s)\n", registry().size());
     for (const TestCase& test : registry()) {
@@ -95,3 +118,6 @@ inline int run_all() {
 
 #define CHECK_STR_EQ(actual, expected) \
     ::aurora::test::check_str_eq(__FILE__, __LINE__, #actual " == " #expected, (actual), (expected))
+
+#define CHECK_NEAR(actual, expected, tolerance) \
+    ::aurora::test::check_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), (expected), (tolerance))

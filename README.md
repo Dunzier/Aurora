@@ -84,9 +84,21 @@ CMakePresets.json        configure, build, and test presets
 docs/                    ADRs, roadmap, milestone briefs
 ```
 
+## Math conventions
+
+Aurora's hand-written math library lives in [`engine/include/aurora/math.hpp`](engine/include/aurora/math.hpp): `Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`, `Transform`, plus `look_at`, `perspective`, and `orthographic`.
+
+- Scalars are 32-bit floats and angles are radians.
+- The coordinate system is right-handed and Y-up; cameras look down their local -Z axis.
+- Vectors are column vectors and matrices are column-major, so element (row, column) is `m[column][row]`.
+- `A * B` applies B first, and transform composition follows parent * child.
+- A `Transform` is T * R * S, so scale is applied first, then rotation, then translation.
+- Transform composition is exact for translation and rotation and for a uniform parent scale. A non-uniform parent scale with a rotated child cannot be represented by T * R * S, so `Transform::operator*` approximates matrix multiplication in that case.
+- Projections map view-space depth to clip-space [0, 1] for Vulkan. +Y stays up in clip space, so the renderer uses a negative viewport height to match Vulkan's Y-down clip space.
+
 ## Tests
 
-Tests use a hand-written harness in [`tests/harness.hpp`](tests/harness.hpp) — registration via `AURORA_TEST`, assertions via `CHECK`, `CHECK_EQ`, and `CHECK_STR_EQ` — with no third-party test framework. `ctest` runs the unit-test executable; inside it, every registered test runs and a non-zero exit status reports failure.
+Tests use a hand-written harness in [`tests/harness.hpp`](tests/harness.hpp) — registration via `AURORA_TEST`, assertions via `CHECK`, `CHECK_EQ`, `CHECK_STR_EQ`, and `CHECK_NEAR` — with no third-party test framework. The math tests add tolerance comparisons for vectors, matrices, and quaternions in [`tests/math_test_utils.hpp`](tests/math_test_utils.hpp). `ctest` runs the unit-test executable; inside it, every registered test runs and a non-zero exit status reports failure.
 
 ## Continuous integration
 

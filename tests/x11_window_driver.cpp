@@ -104,12 +104,12 @@ int channel(unsigned long pixel, unsigned long mask) {
     return static_cast<int>(((pixel & mask) >> shift) * 255UL / range);
 }
 
-// The acceptance scene is the generated solid-colour fixture: an unlit quad
-// with linear base colour (1, 0, 0). Both an SRGB and a linear swapchain
-// present that as RGB(255, 0, 0).
+// The acceptance scene is the generated solid-red fixture. The key light
+// shades it, so the sampled pixel must be red-dominant rather than exact.
 bool is_solid_scene_colour(int red, int green, int blue) {
-    constexpr int kTolerance = 8;
-    return red >= 255 - kTolerance && green <= kTolerance && blue <= kTolerance;
+    constexpr int kMinimumRed = 40;
+    constexpr int kDominance = 40;
+    return red >= kMinimumRed && red - green >= kDominance && red - blue >= kDominance;
 }
 
 bool window_shows_solid_scene(Display* display, ::Window window, int& red, int& green, int& blue) {

@@ -27,14 +27,12 @@ public class AuroraWindowProbe {
 public struct RECT { public int Left, Top, Right, Bottom; }
 "@
 
-# The acceptance scene is the generated solid-colour fixture: an unlit quad
-# with linear base colour (1, 0, 0). Both an SRGB and a linear swapchain present
-# that as RGB(255, 0, 0), so the centre pixel proves the scene pipeline drew.
+# The acceptance scene is the generated solid-red fixture. The key light
+# shades it, so the centre pixel proves the lit scene pipeline drew by being
+# red-dominant rather than an exact colour.
 function Assert-SolidScene([IntPtr]$Window) {
-    $expectedRed = 255
-    $expectedGreen = 0
-    $expectedBlue = 0
-    $tolerance = 8
+    $minimumRed = 40
+    $dominance = 40
 
     $windowRect = New-Object RECT
     if (-not [AuroraWindowProbe]::GetWindowRect($Window, [ref]$windowRect)) {
@@ -65,11 +63,11 @@ function Assert-SolidScene([IntPtr]$Window) {
             $x = [int]($width * $sample[0])
             $y = [int]($height * $sample[1])
             $pixel = $bitmap.GetPixel($x, $y)
-            if ([Math]::Abs($pixel.R - $expectedRed) -gt $tolerance -or
-                    [Math]::Abs($pixel.G - $expectedGreen) -gt $tolerance -or
-                    [Math]::Abs($pixel.B - $expectedBlue) -gt $tolerance) {
+            if ($pixel.R -lt $minimumRed -or
+                    ($pixel.R - $pixel.G) -lt $dominance -or
+                    ($pixel.R - $pixel.B) -lt $dominance) {
                 throw ("Window pixel at ${x},${y} was $($pixel.R),$($pixel.G),$($pixel.B); " +
-                    "expected the solid scene colour $expectedRed,$expectedGreen,$expectedBlue")
+                    "expected a red-dominant lit solid scene")
             }
         }
     }

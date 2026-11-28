@@ -13,10 +13,11 @@
 
 namespace aurora::detail {
 
-// Owns the Vulkan objects for the unlit base-colour scene path: the graphics
-// pipelines, frame uniform buffers, descriptor layouts and pool, and every
-// scene's uploaded vertex/index buffers and sRGB textures. The frame graph
-// pool owns the depth image the pipelines render against.
+// Owns the Vulkan objects for the PBR scene path: the graphics pipelines,
+// frame and per-material uniform buffers, descriptor layouts and pool, 1x1
+// default textures, and every scene's uploaded vertex/index buffers, sRGB and
+// linear texture variants, and material descriptor sets. The frame graph pool
+// owns the depth image the pipelines render against.
 //
 // Callers make the device idle before destroying or recreating the swapchain
 // and before releasing a scene, matching the engine's resource-ownership rule.
@@ -78,12 +79,29 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         VkSampler sampler = VK_NULL_HANDLE;
+    };
+
+    struct GpuMaterial {
+        Buffer uniforms;
         VkDescriptorSet descriptor = VK_NULL_HANDLE;
+    };
+
+    // One texture channel of a material, with the descriptor binding order
+    // used by the shader and the default used when the channel is absent.
+    struct MaterialSlot {
+        const asset::LoadedTextureRef* reference = nullptr;
+        const GpuTexture* fallback = nullptr;
+        std::uint32_t uv1_flag = 0;
     };
 
     struct GpuScene {
         std::vector<GpuMesh> meshes;
-        std::vector<GpuTexture> textures;
+        // Parallel to LoadedScene::textures. A variant is created only when a
+        // material slot uses that colour space.
+        std::vector<GpuTexture> srgb_textures;
+        std::vector<GpuTexture> linear_textures;
+        std::vector<GpuMaterial> materials;
+        std::vector<std::string> light_warnings;
     };
 
     [[nodiscard]] bool create_descriptor_layouts(std::string& error);
@@ -91,7 +109,12 @@ private:
     [[nodiscard]] bool create_frame_uniforms(std::string& error);
     [[nodiscard]] bool create_pipelines(std::string& error);
     void destroy_pipelines() noexcept;
-    [[nodiscard]] bool create_default_texture(std::string& error);
+    [[nodiscard]] bool create_default_textures(std::string& error);
+    [[nodiscard]] std::array<MaterialSlot, 5>
+    material_slots(const asset::LoadedMaterial& material) const noexcept;
+    [[nodiscard]] bool create_material(VkDescriptorSet material_set,
+                                       const asset::LoadedMaterial& material, const GpuScene& gpu,
+                                       VkBuffer uniform_buffer, std::string& error);
 
     [[nodiscard]] bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                      VkMemoryPropertyFlags properties, Buffer& buffer,
@@ -103,7 +126,7 @@ private:
                               const std::function<void(VkCommandBuffer)>& record,
                               std::string& error);
     [[nodiscard]] bool create_texture(const asset::Image& image, const asset::SamplerState& sampler,
-                                      GpuTexture& texture, std::string& error);
+                                      VkFormat format, GpuTexture& texture, std::string& error);
     void destroy_texture(GpuTexture& texture) noexcept;
     void destroy_gpu_scene(GpuScene& scene) noexcept;
 
@@ -113,7 +136,7 @@ private:
     std::uint32_t queue_family_ = 0;
 
     VkDescriptorSetLayout frame_layout_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout texture_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout material_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
@@ -127,7 +150,9 @@ private:
     VkFormat color_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
 
-    GpuTexture default_texture_;
+    GpuTexture default_white_srgb_;
+    GpuTexture default_white_linear_;
+    GpuTexture default_flat_normal_;
     std::unordered_map<std::uint64_t, GpuScene> scenes_;
 };
 

@@ -3,23 +3,43 @@
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec2 in_uv;
 layout(location = 2) in vec4 in_color;
+layout(location = 3) in vec3 in_normal;
+layout(location = 4) in vec4 in_tangent;
+layout(location = 5) in vec2 in_uv1;
+
+struct Light {
+    vec4 direction;
+    vec4 color;
+};
 
 layout(set = 0, binding = 0) uniform FrameUniforms {
-    mat4 view_proj;
+    mat4 view;
+    mat4 projection;
+    vec4 camera_position;
+    vec4 light_count;
+    Light lights[8];
 } frame;
 
 layout(push_constant) uniform PushConstants {
     mat4 model;
-    vec4 base_color_factor;
-    float alpha_cutoff;
-    uint flags;
 } push;
 
-layout(location = 0) out vec2 v_uv;
-layout(location = 1) out vec4 v_color;
+layout(location = 0) out vec3 v_world_position;
+layout(location = 1) out vec3 v_normal;
+layout(location = 2) out vec4 v_tangent;
+layout(location = 3) out vec2 v_uv0;
+layout(location = 4) out vec2 v_uv1;
+layout(location = 5) out vec4 v_color;
 
 void main() {
-    gl_Position = frame.view_proj * push.model * vec4(in_position, 1.0);
-    v_uv = in_uv;
+    vec4 world_position = push.model * vec4(in_position, 1.0);
+    gl_Position = frame.projection * frame.view * world_position;
+
+    mat3 normal_matrix = transpose(inverse(mat3(push.model)));
+    v_world_position = world_position.xyz;
+    v_normal = normal_matrix * in_normal;
+    v_tangent = vec4(normal_matrix * in_tangent.xyz, in_tangent.w);
+    v_uv0 = in_uv;
+    v_uv1 = in_uv1;
     v_color = in_color;
 }

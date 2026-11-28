@@ -46,6 +46,9 @@ public:
     [[nodiscard]] VkExtent2D extent() const noexcept {
         return extent_;
     }
+    [[nodiscard]] VkFormat format() const noexcept {
+        return format_;
+    }
     [[nodiscard]] const std::vector<VkImage>& images() const noexcept {
         return images_;
     }

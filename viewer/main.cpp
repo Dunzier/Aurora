@@ -51,5 +51,5 @@ int main(int argc, char** argv) {
         return aurora::Engine::create(error);
     };
 
-    return aurora::viewer::run(window_factory, engine_factory, logger);
+    return aurora::viewer::run(window_factory, engine_factory, title, logger);
 }

@@ -53,6 +53,7 @@ add_library(aurora STATIC
     engine/src/version.cpp
     engine/src/vulkan_engine.cpp
     engine/src/vulkan_surface.cpp
+    engine/src/vulkan_swapchain.cpp
     engine/src/window.cpp
 )
 

@@ -4,6 +4,13 @@
 #include <string>
 
 #include "harness.hpp"
+#include "win32_test_utils.hpp"
+
+namespace {
+
+constexpr int kFramesPerSize = 3;
+
+}  // namespace
 
 AURORA_TEST(engine_initializes_renders_resizes_and_shuts_down_on_a_win32_window) {
     std::string error;
@@ -32,8 +39,28 @@ AURORA_TEST(engine_initializes_renders_resizes_and_shuts_down_on_a_win32_window)
     }
 
     CHECK(!engine->device().name.empty());
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    }
+
+    const aurora::WindowSize first_resize = aurora::test::resize_win32_window(*window, 500, 400);
+    CHECK(first_resize.width > 0 && first_resize.height > 0);
+    CHECK(engine->resize(first_resize, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    }
+
+    const aurora::WindowSize second_resize = aurora::test::resize_win32_window(*window, 400, 300);
+    CHECK(second_resize.width > 0 && second_resize.height > 0);
+    CHECK(engine->resize(second_resize, error) == aurora::EngineStatus::Ok);
     CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
-    CHECK(engine->resize({400, 300}, error) == aurora::EngineStatus::Ok);
+
+    // Resize the window without telling the engine so the next acquire or
+    // present reports out-of-date and the explicit recovery path runs.
+    const aurora::WindowSize untracked_resize =
+        aurora::test::resize_win32_window(*window, 640, 480);
+    CHECK(untracked_resize.width > 0 && untracked_resize.height > 0);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
     CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
 
     error.clear();

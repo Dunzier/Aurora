@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace aurora::viewer {
 
@@ -19,10 +20,12 @@ using WindowFactory = std::function<std::unique_ptr<Window>(std::string& error)>
 using EngineFactory = std::function<std::unique_ptr<Engine>(std::string& error)>;
 
 // Creates the window and engine through their factories, initializes the
-// engine against the window's native handle, logs the selected device, then
-// pumps events and renders frames until the user asks to close the window.
-// Shuts the engine down before destroying the window. Returns 0 on a normal
-// close and non-zero when any lifecycle call fails.
-int run(const WindowFactory& window_factory, const EngineFactory& engine_factory, Logger& logger);
+// engine against the window's native handle, logs the selected device, and
+// titles the window with `window_title` and the device name. Then pumps events
+// and renders frames until the user asks to close the window. Shuts the engine
+// down before destroying the window. Returns 0 on a normal close and non-zero
+// when any lifecycle call fails.
+int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
+        std::string_view window_title, Logger& logger);
 
 }  // namespace aurora::viewer

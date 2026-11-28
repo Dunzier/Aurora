@@ -5,13 +5,16 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "vulkan_common.hpp"
 #include "vulkan_surface.hpp"
+#include "vulkan_swapchain.hpp"
 
 namespace aurora::detail {
 namespace {
@@ -161,6 +164,17 @@ bool supports_device_extension(VkPhysicalDevice device, const char* name) {
     return has_name(extensions, name);
 }
 
+// Dynamically rendered clears need the Vulkan 1.3 dynamicRendering feature.
+bool supports_dynamic_rendering(VkPhysicalDevice device) {
+    VkPhysicalDeviceVulkan13Features features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    VkPhysicalDeviceFeatures2 query{};
+    query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    query.pNext = &features;
+    vkGetPhysicalDeviceFeatures2(device, &query);
+    return features.dynamicRendering == VK_TRUE;
+}
+
 // Finds a queue family that can both render and present to the surface, so the
 // device needs only one queue.
 bool find_graphics_present_family(VkPhysicalDevice device, VkSurfaceKHR surface,
@@ -227,6 +241,13 @@ bool select_physical_device(VkInstance instance, VkSurfaceKHR surface, DeviceCan
         candidate.physical_device = device;
         candidate.queue_family = family;
         vkGetPhysicalDeviceProperties(device, &candidate.properties);
+        // The device features and dynamic rendering path require Vulkan 1.3.
+        if (candidate.properties.apiVersion < VK_API_VERSION_1_3) {
+            continue;
+        }
+        if (!supports_dynamic_rendering(device) || !surface_supports_swapchain(device, surface)) {
+            continue;
+        }
 
         if (candidate.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
             selected = candidate;
@@ -239,8 +260,8 @@ bool select_physical_device(VkInstance instance, VkSurfaceKHR surface, DeviceCan
     }
 
     if (!have_fallback) {
-        error = "no Vulkan physical device supports graphics, presentation, and "
-                "VK_KHR_swapchain";
+        error = "no Vulkan 1.3 physical device supports graphics, presentation, "
+                "VK_KHR_swapchain, and dynamic rendering";
         return false;
     }
     selected = fallback;
@@ -270,9 +291,14 @@ bool create_logical_device(const DeviceCandidate& candidate, VkDevice& device, s
     queue_info.queueCount = 1;
     queue_info.pQueuePriorities = &priority;
 
+    VkPhysicalDeviceVulkan13Features features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    features.dynamicRendering = VK_TRUE;
+
     const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    info.pNext = &features;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue_info;
     info.enabledExtensionCount = 1;
@@ -308,13 +334,27 @@ public:
 private:
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
+    [[nodiscard]] bool recreate_swapchain(std::string& error);
+    [[nodiscard]] bool record_clear_command(std::uint32_t image_index, std::string& error);
+
+    static constexpr std::uint32_t kFramesInFlight = 2;
 
     bool initialized_ = false;
+    VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
+    VkCommandPool command_pool_ = VK_NULL_HANDLE;
+    std::array<VkSemaphore, kFramesInFlight> image_available_{};
+    std::array<VkSemaphore, kFramesInFlight> render_finished_{};
+    std::array<VkFence, kFramesInFlight> in_flight_fences_{};
+    std::array<VkCommandBuffer, kFramesInFlight> command_buffers_{};
+    std::uint32_t current_frame_ = 0;
+    Swapchain swapchain_;
+    WindowSize window_size_{};
+    std::optional<WindowSize> pending_resize_;
     DeviceInfo device_info_{};
 };
 
@@ -380,6 +420,56 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     }
     vkGetDeviceQueue(device_, candidate.queue_family, 0, &queue_);
     queue_family_ = candidate.queue_family;
+    physical_device_ = candidate.physical_device;
+    window_size_ = desc.size;
+
+    VkCommandPoolCreateInfo pool_info{};
+    pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    pool_info.queueFamilyIndex = candidate.queue_family;
+    VkResult result = vkCreateCommandPool(device_, &pool_info, nullptr, &command_pool_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateCommandPool", result);
+        return fail_initialize();
+    }
+
+    VkCommandBufferAllocateInfo command_allocation{};
+    command_allocation.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    command_allocation.commandPool = command_pool_;
+    command_allocation.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    command_allocation.commandBufferCount = kFramesInFlight;
+    result = vkAllocateCommandBuffers(device_, &command_allocation, command_buffers_.data());
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkAllocateCommandBuffers", result);
+        return fail_initialize();
+    }
+
+    VkSemaphoreCreateInfo semaphore_info{};
+    semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VkFenceCreateInfo fence_info{};
+    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    for (std::uint32_t index = 0; index < kFramesInFlight; ++index) {
+        result = vkCreateSemaphore(device_, &semaphore_info, nullptr, &image_available_[index]);
+        if (result != VK_SUCCESS) {
+            error = vk_failure("vkCreateSemaphore", result);
+            return fail_initialize();
+        }
+        result = vkCreateSemaphore(device_, &semaphore_info, nullptr, &render_finished_[index]);
+        if (result != VK_SUCCESS) {
+            error = vk_failure("vkCreateSemaphore", result);
+            return fail_initialize();
+        }
+        result = vkCreateFence(device_, &fence_info, nullptr, &in_flight_fences_[index]);
+        if (result != VK_SUCCESS) {
+            error = vk_failure("vkCreateFence", result);
+            return fail_initialize();
+        }
+    }
+
+    if (!swapchain_.create(physical_device_, device_, surface_, window_size_, error)) {
+        return fail_initialize();
+    }
 
     device_info_.name = candidate.properties.deviceName;
     device_info_.type = device_type_from(candidate.properties.deviceType);
@@ -397,11 +487,189 @@ EngineStatus VulkanEngine::fail_initialize() {
 }
 #endif
 
+bool VulkanEngine::recreate_swapchain(std::string& error) {
+    // The device must be idle before the old images, views, and command
+    // buffers are released.
+    const VkResult result = vkDeviceWaitIdle(device_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkDeviceWaitIdle", result);
+        return false;
+    }
+    swapchain_.destroy(device_);
+    return swapchain_.create(physical_device_, device_, surface_, window_size_, error);
+}
+
+bool VulkanEngine::record_clear_command(std::uint32_t image_index, std::string& error) {
+    constexpr float kClearRed = 0.05F;
+    constexpr float kClearGreen = 0.07F;
+    constexpr float kClearBlue = 0.13F;
+    constexpr float kClearAlpha = 1.0F;
+
+    VkCommandBuffer command_buffer = command_buffers_[current_frame_];
+    VkResult result = vkResetCommandBuffer(command_buffer, 0);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkResetCommandBuffer", result);
+        return false;
+    }
+
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    result = vkBeginCommandBuffer(command_buffer, &begin);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkBeginCommandBuffer", result);
+        return false;
+    }
+
+    const VkExtent2D extent = swapchain_.extent();
+
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = swapchain_.images()[image_index];
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr,
+                         1, &barrier);
+
+    VkClearValue clear{};
+    clear.color.float32[0] = kClearRed;
+    clear.color.float32[1] = kClearGreen;
+    clear.color.float32[2] = kClearBlue;
+    clear.color.float32[3] = kClearAlpha;
+
+    VkRenderingAttachmentInfo attachment{};
+    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    attachment.imageView = swapchain_.image_views()[image_index];
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.clearValue = clear;
+
+    VkRenderingInfo rendering{};
+    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering.renderArea = {{0, 0}, extent};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &attachment;
+    vkCmdBeginRendering(command_buffer, &rendering);
+    vkCmdEndRendering(command_buffer);
+
+    barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = 0;
+    vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                         &barrier);
+
+    result = vkEndCommandBuffer(command_buffer);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkEndCommandBuffer", result);
+        return false;
+    }
+    return true;
+}
+
 EngineStatus VulkanEngine::render_frame(std::string& error) {
     error.clear();
     if (!initialized_) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
+    }
+
+    if (pending_resize_.has_value()) {
+        window_size_ = *pending_resize_;
+        pending_resize_.reset();
+        if (!recreate_swapchain(error)) {
+            return EngineStatus::VulkanError;
+        }
+    }
+
+    VkFence fence = in_flight_fences_[current_frame_];
+    VkResult result = vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkWaitForFences", result);
+        return EngineStatus::VulkanError;
+    }
+
+    std::uint32_t image_index = 0;
+    result = vkAcquireNextImageKHR(device_, swapchain_.handle(), UINT64_MAX,
+                                   image_available_[current_frame_], VK_NULL_HANDLE, &image_index);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+        // The surface changed underneath the swapchain; rebuild it and let the
+        // caller try again next frame.
+        if (!recreate_swapchain(error)) {
+            return EngineStatus::VulkanError;
+        }
+        return EngineStatus::Ok;
+    }
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+        error = vk_failure("vkAcquireNextImageKHR", result);
+        return EngineStatus::VulkanError;
+    }
+    const bool acquire_suboptimal = result == VK_SUBOPTIMAL_KHR;
+
+    result = vkResetFences(device_, 1, &fence);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkResetFences", result);
+        return EngineStatus::VulkanError;
+    }
+
+    if (!record_clear_command(image_index, error)) {
+        return EngineStatus::VulkanError;
+    }
+    const VkCommandBuffer command_buffer = command_buffers_[current_frame_];
+    const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSemaphore image_available = image_available_[current_frame_];
+    VkSemaphore render_finished = render_finished_[current_frame_];
+
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.waitSemaphoreCount = 1;
+    submit.pWaitSemaphores = &image_available;
+    submit.pWaitDstStageMask = &wait_stage;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &command_buffer;
+    submit.signalSemaphoreCount = 1;
+    submit.pSignalSemaphores = &render_finished;
+
+    result = vkQueueSubmit(queue_, 1, &submit, fence);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkQueueSubmit", result);
+        return EngineStatus::VulkanError;
+    }
+
+    const VkSwapchainKHR swapchain = swapchain_.handle();
+    VkPresentInfoKHR present{};
+    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &render_finished;
+    present.swapchainCount = 1;
+    present.pSwapchains = &swapchain;
+    present.pImageIndices = &image_index;
+    const VkResult present_result = vkQueuePresentKHR(queue_, &present);
+
+    const bool present_needs_recreate =
+        present_result == VK_SUBOPTIMAL_KHR || present_result == VK_ERROR_OUT_OF_DATE_KHR;
+    const bool present_failed = present_result != VK_SUCCESS && !present_needs_recreate;
+
+    current_frame_ = (current_frame_ + 1) % kFramesInFlight;
+
+    if (present_failed) {
+        error = vk_failure("vkQueuePresentKHR", present_result);
+        return EngineStatus::VulkanError;
+    }
+    if (acquire_suboptimal || present_needs_recreate) {
+        if (!recreate_swapchain(error)) {
+            return EngineStatus::VulkanError;
+        }
     }
     return EngineStatus::Ok;
 }
@@ -416,16 +684,41 @@ EngineStatus VulkanEngine::resize(WindowSize size, std::string& error) {
         error = "window size must be positive";
         return EngineStatus::InvalidArgument;
     }
+    pending_resize_ = size;
     return EngineStatus::Ok;
 }
 
 void VulkanEngine::shutdown() noexcept {
     if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+        swapchain_.destroy(device_);
+        for (std::size_t index = 0; index < kFramesInFlight; ++index) {
+            if (image_available_[index] != VK_NULL_HANDLE) {
+                vkDestroySemaphore(device_, image_available_[index], nullptr);
+                image_available_[index] = VK_NULL_HANDLE;
+            }
+            if (render_finished_[index] != VK_NULL_HANDLE) {
+                vkDestroySemaphore(device_, render_finished_[index], nullptr);
+                render_finished_[index] = VK_NULL_HANDLE;
+            }
+            if (in_flight_fences_[index] != VK_NULL_HANDLE) {
+                vkDestroyFence(device_, in_flight_fences_[index], nullptr);
+                in_flight_fences_[index] = VK_NULL_HANDLE;
+            }
+        }
+        if (command_pool_ != VK_NULL_HANDLE) {
+            vkDestroyCommandPool(device_, command_pool_, nullptr);
+            command_pool_ = VK_NULL_HANDLE;
+        }
         vkDestroyDevice(device_, nullptr);
         device_ = VK_NULL_HANDLE;
     }
     queue_ = VK_NULL_HANDLE;
     queue_family_ = 0;
+    physical_device_ = VK_NULL_HANDLE;
+    current_frame_ = 0;
+    pending_resize_.reset();
+    window_size_ = {};
     if (surface_ != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(instance_, surface_, nullptr);
         surface_ = VK_NULL_HANDLE;

@@ -74,11 +74,13 @@ public:
         return size_;
     }
     [[nodiscard]] NativeWindowHandle native_handle() const override;
+    void set_title(std::string title) override;
     void set_resize_callback(ResizeCallback callback) override;
     void close() override;
 
 private:
     bool create_native(const WindowDesc& desc, std::string& error);
+    void apply_title(const std::string& title);
     void report_size(WindowSize size);
 
     Display* display_ = nullptr;
@@ -135,14 +137,7 @@ bool X11Window::create_native(const WindowDesc& desc, std::string& error) {
         return false;
     }
 
-    // _NET_WM_NAME carries UTF-8 for modern window managers; WM_NAME keeps the
-    // title visible to clients that predate EWMH.
-    const Atom net_wm_name = XInternAtom(display_, "_NET_WM_NAME", False);
-    const Atom utf8_string = XInternAtom(display_, "UTF8_STRING", False);
-    XChangeProperty(display_, window_, net_wm_name, utf8_string, 8, PropModeReplace,
-                    reinterpret_cast<const unsigned char*>(desc.title.data()),
-                    static_cast<int>(desc.title.size()));
-    XStoreName(display_, window_, desc.title.c_str());
+    apply_title(desc.title);
 
     if (desc.visible) {
         XMapWindow(display_, window_);
@@ -193,6 +188,25 @@ bool X11Window::pump_events() {
 
 NativeWindowHandle X11Window::native_handle() const {
     return {NativeWindowKind::X11, static_cast<std::uintptr_t>(window_)};
+}
+
+void X11Window::set_title(std::string title) {
+    if (display_ == nullptr || window_ == 0) {
+        return;
+    }
+    apply_title(title);
+    XSync(display_, False);
+}
+
+void X11Window::apply_title(const std::string& title) {
+    // _NET_WM_NAME carries UTF-8 for modern window managers; WM_NAME keeps the
+    // title visible to clients that predate EWMH.
+    const Atom net_wm_name = XInternAtom(display_, "_NET_WM_NAME", False);
+    const Atom utf8_string = XInternAtom(display_, "UTF8_STRING", False);
+    XChangeProperty(display_, window_, net_wm_name, utf8_string, 8, PropModeReplace,
+                    reinterpret_cast<const unsigned char*>(title.data()),
+                    static_cast<int>(title.size()));
+    XStoreName(display_, window_, title.c_str());
 }
 
 void X11Window::set_resize_callback(ResizeCallback callback) {

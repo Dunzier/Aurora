@@ -31,11 +31,20 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
 
     CHECK(window->pump_events());
 
+    window->set_title("Aurora X11 title updated");
+
     Display* display = XOpenDisplay(nullptr);
     CHECK(display != nullptr);
     if (display == nullptr) {
         window->close();
         return;
+    }
+
+    char* title = nullptr;
+    CHECK(XFetchName(display, static_cast<Window>(handle.value), &title) != 0);
+    CHECK_STR_EQ(title != nullptr ? title : "", "Aurora X11 title updated");
+    if (title != nullptr) {
+        XFree(title);
     }
 
     // A window manager can satisfy a resize request asynchronously, on its own

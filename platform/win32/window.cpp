@@ -57,6 +57,7 @@ public:
         return size_;
     }
     [[nodiscard]] NativeWindowHandle native_handle() const override;
+    void set_title(std::string title) override;
     void set_resize_callback(ResizeCallback callback) override;
     void close() override;
 
@@ -181,6 +182,16 @@ bool Win32Window::pump_events() {
 
 NativeWindowHandle Win32Window::native_handle() const {
     return {NativeWindowKind::Win32, reinterpret_cast<std::uintptr_t>(hwnd_)};
+}
+
+void Win32Window::set_title(std::string title) {
+    if (hwnd_ == nullptr) {
+        return;
+    }
+    const std::optional<std::wstring> wide = utf8_to_wide(title);
+    if (wide.has_value()) {
+        SetWindowTextW(hwnd_, wide->c_str());
+    }
 }
 
 void Win32Window::set_resize_callback(ResizeCallback callback) {

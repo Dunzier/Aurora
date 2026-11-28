@@ -46,7 +46,9 @@ std::string fetch_name(Display* display, ::Window window) {
 
     ::Window found = 0;
     for (unsigned int index = 0; index < count && found == 0; ++index) {
-        if (fetch_name(display, children[index]) == title) {
+        // The Viewer appends the selected device to the window title, so match
+        // the Aurora prefix the acceptance script already knows.
+        if (fetch_name(display, children[index]).starts_with(title)) {
             found = children[index];
         }
     }

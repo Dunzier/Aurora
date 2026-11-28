@@ -1,17 +1,10 @@
 #include "app.hpp"
 
-#include <chrono>
 #include <string>
-#include <thread>
+#include <string_view>
 
 namespace aurora::viewer {
 namespace {
-
-using namespace std::chrono_literals;
-
-// Until present pacing exists the loop has nothing to wait on, so tick at
-// roughly 60 Hz instead of spinning a core on an empty event pump.
-constexpr auto kIdleFrameInterval = 16ms;
 
 std::string window_resize_message(WindowSize size) {
     return "window resized to " + std::to_string(size.width) + 'x' + std::to_string(size.height);
@@ -19,7 +12,8 @@ std::string window_resize_message(WindowSize size) {
 
 }  // namespace
 
-int run(const WindowFactory& window_factory, const EngineFactory& engine_factory, Logger& logger) {
+int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
+        std::string_view window_title, Logger& logger) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -47,6 +41,7 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
 
     const DeviceInfo& device = engine->device();
     logger.info("Vulkan device: " + device.name + " (" + std::string(to_string(device.type)) + ')');
+    window->set_title(std::string(window_title) + " - " + device.name);
 
     window->set_resize_callback([&logger, &engine](WindowSize size) {
         logger.info(window_resize_message(size));
@@ -64,7 +59,6 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
             window->close();
             return 1;
         }
-        std::this_thread::sleep_for(kIdleFrameInterval);
     }
 
     engine->shutdown();

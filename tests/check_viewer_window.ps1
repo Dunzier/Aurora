@@ -40,7 +40,8 @@ $driver = $null
 $viewerPid = $null
 try {
     $driver = Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$driverPath`"" -PassThru -WindowStyle Hidden
-    $expectedTitle = "Aurora $ExpectedVersion"
+    $titlePrefix = "Aurora $ExpectedVersion"
+    $observedTitle = $null
 
     for ($i = 0; $i -lt 100; $i++) {
         Start-Sleep -Milliseconds 100
@@ -62,12 +63,15 @@ try {
         $viewerProcess.Refresh()
         if ($viewerProcess.HasExited) { break }
         if ($viewerProcess.MainWindowHandle -ne [IntPtr]::Zero -and
-                $viewerProcess.MainWindowTitle -eq $expectedTitle) {
+                $viewerProcess.MainWindowTitle.StartsWith("$titlePrefix - ")) {
             $hwnd = $viewerProcess.MainWindowHandle
+            $observedTitle = $viewerProcess.MainWindowTitle
             break
         }
     }
-    if ($hwnd -eq [IntPtr]::Zero) { throw "The Viewer window '$expectedTitle' did not appear" }
+    if ($hwnd -eq [IntPtr]::Zero) {
+        throw "The Viewer window '$titlePrefix - <device>' did not appear"
+    }
 
     $SWP_NOMOVE = 0x2; $SWP_NOZORDER = 0x4; $SWP_NOACTIVATE = 0x10
     if (-not [AuroraWindowProbe]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 900, 600,
@@ -94,6 +98,14 @@ try {
     }
     if ($stdout -notmatch [regex]::Escape($expectedResize)) {
         throw "The Viewer did not log '$expectedResize'"
+    }
+    $deviceMatch = [regex]::Match($stdout, 'Vulkan device: (.+?) \(')
+    if (-not $deviceMatch.Success) {
+        throw "The Viewer did not log the selected device"
+    }
+    $expectedTitle = "$titlePrefix - $($deviceMatch.Groups[1].Value)"
+    if ($observedTitle -ne $expectedTitle) {
+        throw "The window title was '$observedTitle', expected '$expectedTitle'"
     }
 
     Write-Output "Viewer opened '$expectedTitle', resized, closed, and exited 0"

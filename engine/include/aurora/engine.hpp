@@ -75,11 +75,13 @@ public:
     // uninitialized.
     [[nodiscard]] virtual EngineStatus initialize(const EngineDesc& desc, std::string& error) = 0;
 
-    // Renders one frame into the window. Until the swapchain path lands this
-    // only validates that the engine is initialized; no GPU work is submitted.
+    // Renders one frame: acquires a swapchain image, clears it, and presents
+    // it. FIFO presentation paces the loop. Out-of-date and suboptimal results
+    // are handled by recreating the swapchain.
     [[nodiscard]] virtual EngineStatus render_frame(std::string& error) = 0;
 
-    // Tells the engine that the window's client area changed size.
+    // Tells the engine that the window's client area changed size. The
+    // swapchain is recreated before the next frame.
     [[nodiscard]] virtual EngineStatus resize(WindowSize size, std::string& error) = 0;
 
     // Releases every Vulkan object. Safe before initialize and safe to call

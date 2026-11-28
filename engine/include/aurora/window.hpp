@@ -61,6 +61,9 @@ public:
     // Native handle suitable for handing to the renderer.
     [[nodiscard]] virtual NativeWindowHandle native_handle() const = 0;
 
+    // Changes the window title. Ignored once the window is closed.
+    virtual void set_title(std::string title) = 0;
+
     // Registers the function invoked when the client area changes size.
     virtual void set_resize_callback(ResizeCallback callback) = 0;
 

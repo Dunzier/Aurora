@@ -7,6 +7,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,7 @@ struct RunTrace {
     std::vector<std::string> events;
     std::vector<bool> pump_results{false};
     std::vector<aurora::WindowSize> window_resizes;
+    std::vector<std::string> window_titles;
     int pump_calls = 0;
     int close_calls = 0;
     int engine_create_calls = 0;
@@ -42,6 +44,7 @@ struct RunTrace {
 
 constexpr aurora::NativeWindowHandle kTestWindow{aurora::NativeWindowKind::Win32, 0x1234};
 constexpr aurora::WindowSize kTestWindowSize{320, 200};
+constexpr std::string_view kWindowTitle = "Aurora test";
 
 class FakeWindow final : public aurora::Window {
 public:
@@ -64,6 +67,11 @@ public:
 
     aurora::NativeWindowHandle native_handle() const override {
         return kTestWindow;
+    }
+
+    void set_title(std::string title) override {
+        trace_->window_titles.push_back(std::move(title));
+        trace_->events.push_back("window.title");
     }
 
     void set_resize_callback(ResizeCallback callback) override {
@@ -152,8 +160,8 @@ AURORA_TEST(viewer_returns_zero_after_normal_close) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.pump_calls, 2);
@@ -164,8 +172,9 @@ AURORA_TEST(viewer_returns_zero_after_normal_close) {
     CHECK(trace.init_desc.window.kind == kTestWindow.kind);
     CHECK(trace.init_desc.window.value == kTestWindow.value);
     CHECK(trace.init_desc.size == kTestWindowSize);
-    CHECK(trace.events == (std::vector<std::string>{"engine.initialize", "engine.render",
-                                                    "engine.shutdown", "window.close"}));
+    CHECK(trace.events ==
+          (std::vector<std::string>{"engine.initialize", "window.title", "engine.render",
+                                    "engine.shutdown", "window.close"}));
 }
 
 AURORA_TEST(viewer_logs_the_selected_device) {
@@ -173,12 +182,24 @@ AURORA_TEST(viewer_logs_the_selected_device) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("Vulkan device: Aurora Test Device (discrete GPU)") !=
           std::string::npos);
+}
+
+AURORA_TEST(viewer_titles_the_window_with_the_selected_device) {
+    RunTrace trace;
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
+
+    CHECK_EQ(exit_code, 0);
+    CHECK(trace.window_titles == (std::vector<std::string>{"Aurora test - Aurora Test Device"}));
 }
 
 AURORA_TEST(viewer_returns_non_zero_when_window_creation_fails) {
@@ -191,7 +212,7 @@ AURORA_TEST(viewer_returns_non_zero_when_window_creation_fails) {
             error = "no display available";
             return nullptr;
         },
-        make_engine_factory(trace), logger);
+        make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("no display available") != std::string::npos);
@@ -206,8 +227,8 @@ AURORA_TEST(viewer_returns_non_zero_when_engine_creation_fails) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("no engine backend") != std::string::npos);
@@ -224,14 +245,15 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_initialization_fails) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("vkCreateInstance failed") != std::string::npos);
     CHECK_EQ(trace.shutdown_calls, 1);
     CHECK_EQ(trace.render_calls, 0);
     CHECK_EQ(trace.close_calls, 1);
+    CHECK(trace.window_titles.empty());
     CHECK(!trace.resize_callback_registered);
     CHECK(trace.events ==
           (std::vector<std::string>{"engine.initialize", "engine.shutdown", "window.close"}));
@@ -245,8 +267,8 @@ AURORA_TEST(viewer_forwards_resizes_to_the_engine_and_logs_them) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("window resized to 640x480") != std::string::npos);
@@ -265,8 +287,8 @@ AURORA_TEST(viewer_logs_a_resize_failure_and_keeps_running) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("swapchain recreation failed") != std::string::npos);
@@ -283,13 +305,14 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_a_frame_fails) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code =
-        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), logger);
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("vkQueueSubmit failed") != std::string::npos);
     CHECK_EQ(trace.shutdown_calls, 1);
     CHECK_EQ(trace.close_calls, 1);
-    CHECK(trace.events == (std::vector<std::string>{"engine.initialize", "engine.render",
-                                                    "engine.shutdown", "window.close"}));
+    CHECK(trace.events ==
+          (std::vector<std::string>{"engine.initialize", "window.title", "engine.render",
+                                    "engine.shutdown", "window.close"}));
 }

@@ -7,10 +7,7 @@
 #include <vector>
 
 #include "harness.hpp"
-
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
+#include "win32_test_utils.hpp"
 
 AURORA_TEST(win32_window_creates_reports_resize_and_closes) {
     std::string error;
@@ -34,12 +31,9 @@ AURORA_TEST(win32_window_creates_reports_resize_and_closes) {
     CHECK(window->pump_events());
 
     const HWND hwnd = reinterpret_cast<HWND>(handle.value);
-    CHECK(SetWindowPos(hwnd, nullptr, 0, 0, 500, 400, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) !=
-          0);
-
-    RECT client{};
-    CHECK(GetClientRect(hwnd, &client) != 0);
-    const aurora::WindowSize expected{client.right - client.left, client.bottom - client.top};
+    const aurora::WindowSize expected = aurora::test::resize_win32_window(*window, 500, 400);
+    CHECK(expected.width > 0);
+    CHECK(expected.height > 0);
 
     CHECK(window->pump_events());
     CHECK(!resizes.empty());
@@ -50,6 +44,26 @@ AURORA_TEST(win32_window_creates_reports_resize_and_closes) {
     CHECK(!window->pump_events());
 
     window->close();
+    window->close();
+}
+
+AURORA_TEST(win32_window_sets_its_title) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora title test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    window->set_title("Aurora title updated");
+
+    const HWND hwnd = reinterpret_cast<HWND>(window->native_handle().value);
+    char title[128]{};
+    const int length = GetWindowTextA(hwnd, title, static_cast<int>(sizeof(title)));
+    CHECK(length > 0);
+    CHECK_STR_EQ(title, "Aurora title updated");
+
     window->close();
 }
 
@@ -75,7 +89,8 @@ AURORA_TEST(viewer_returns_zero_after_a_real_window_closes) {
             }
             return window;
         },
-        [](std::string& error) { return aurora::Engine::create(error); }, logger);
+        [](std::string& error) { return aurora::Engine::create(error); }, "Aurora viewer test",
+        logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("Vulkan device: ") != std::string::npos);

@@ -71,16 +71,50 @@ Use absolute paths, and wrap one-shot invocations as
 `wsl -e bash -lc '<commands>'`. The WSL build touches the same source tree;
 see [parallel-work.md](parallel-work.md) before running two agents.
 
-## Missing development headers (checked 2026-11-28)
+## Vulkan development files (staged 2026-11-28)
 
-- **Windows:** the Vulkan runtime loader is installed (`vulkan-1.dll`), but
-  the Vulkan SDK is not (`VULKAN_SDK` unset, no headers, no validation
-  layers). The engine bring-up ticket needs a portable LunarG Vulkan SDK
-  installed and `VULKAN_SDK` set.
-- **WSL:** `libvulkan-dev` is missing; the engine bring-up ticket needs it.
-  `libx11-dev` is staged under `~/tools/x11-sysroot` (see above) because
-  `sudo` needs a password on this machine. The CI change for the X11 window
-  backend installs `libx11-dev` on the Linux runners.
+CMake's `find_package(Vulkan)` needs the Vulkan headers and the loader import
+library. CI installs the LunarG SDK on the Windows runners and `libvulkan-dev`
+on the Linux runners. On this machine `sudo` and the SDK installer need a
+password or admin rights, so both are staged per-user instead.
+
+### Windows
+
+A portable Vulkan SDK layout lives in `C:\Users\startover\tools\VulkanSDK`:
+Vulkan-Headers 1.4.309 under `Include\`, a `vulkan-1.lib` generated from the
+installed 1.4.309 loader's export table under `Lib\`, and the Khronos
+validation layer extracted from the official 1.4.309 installer under `Bin\`.
+Export `VULKAN_SDK` before configuring, and `VK_LAYER_PATH` when running debug
+builds to enable validation:
+
+```sh
+export VULKAN_SDK='C:\Users\startover\tools\VulkanSDK'
+export VK_LAYER_PATH='C:\Users\startover\tools\VulkanSDK\Bin'
+cmd //c "scripts\\with-msvc.cmd cmake --preset windows-msvc-debug"
+```
+
+The engine enables `VK_LAYER_KHRONOS_validation` automatically in debug builds
+when the loader can find it; `VK_LOADER_DEBUG=layer` confirms it loaded. The
+Vulkan runtime loader (`vulkan-1.dll`) and `vulkaninfo` are installed, and the
+machine has a discrete NVIDIA GTX 1060.
+
+### WSL
+
+`libvulkan-dev` and `vulkan-validationlayers` are staged under
+`~/tools/vulkan-sysroot`; `~/tools/VulkanSDK` exposes them in the layout
+FindVulkan expects (`include/` and `lib/libvulkan.so`). Export `VULKAN_SDK`
+before configuring. To run with the validation layer active:
+
+```sh
+export VULKAN_SDK="$HOME/tools/VulkanSDK"
+export VK_LAYER_PATH="$HOME/tools/vulkan-sysroot/usr/share/vulkan/explicit_layer.d"
+export LD_LIBRARY_PATH="$HOME/tools/vulkan-sysroot/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+WSL has lavapipe (CPU Vulkan) rather than a discrete GPU. The engine has no
+X11 Vulkan surface yet, so the Viewer exits non-zero there and the
+`viewer_window_acceptance` test stays red until that ticket lands; the unit
+tests and `viewer_prints_version` run normally.
 
 ## Formatting
 

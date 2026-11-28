@@ -47,5 +47,9 @@ int main(int argc, char** argv) {
         return aurora::Window::create(desc, error);
     };
 
-    return aurora::viewer::run(window_factory, logger);
+    const aurora::viewer::EngineFactory engine_factory = [](std::string& error) {
+        return aurora::Engine::create(error);
+    };
+
+    return aurora::viewer::run(window_factory, engine_factory, logger);
 }

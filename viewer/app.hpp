@@ -1,5 +1,6 @@
 #pragma once
 
+#include <aurora/engine.hpp>
 #include <aurora/log.hpp>
 #include <aurora/window.hpp>
 
@@ -13,9 +14,15 @@ namespace aurora::viewer {
 // when the window cannot be created.
 using WindowFactory = std::function<std::unique_ptr<Window>(std::string& error)>;
 
-// Creates the window through `window_factory`, pumps its events until the user
-// asks to close it, then destroys it. Returns 0 on a normal close and non-zero
-// when window creation fails.
-int run(const WindowFactory& window_factory, Logger& logger);
+// Produces the engine the Viewer drives. Returns nullptr and fills `error`
+// when no engine backend can be created.
+using EngineFactory = std::function<std::unique_ptr<Engine>(std::string& error)>;
+
+// Creates the window and engine through their factories, initializes the
+// engine against the window's native handle, logs the selected device, then
+// pumps events and renders frames until the user asks to close the window.
+// Shuts the engine down before destroying the window. Returns 0 on a normal
+// close and non-zero when any lifecycle call fails.
+int run(const WindowFactory& window_factory, const EngineFactory& engine_factory, Logger& logger);
 
 }  // namespace aurora::viewer

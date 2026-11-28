@@ -75,7 +75,8 @@ AURORA_TEST(viewer_returns_zero_after_a_real_window_closes) {
             }
             return window;
         },
-        logger);
+        [](std::string& error) { return aurora::Engine::create(error); }, logger);
 
     CHECK_EQ(exit_code, 0);
+    CHECK(output.str().find("Vulkan device: ") != std::string::npos);
 }

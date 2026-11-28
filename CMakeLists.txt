@@ -5,6 +5,7 @@ project(Aurora VERSION 0.1.0 LANGUAGES CXX)
 include(CTest)
 
 find_package(Threads REQUIRED)
+find_package(Vulkan REQUIRED)
 
 option(AURORA_WARNINGS_AS_ERRORS
     "Treat compiler warnings in Aurora's own code as errors" ON)
@@ -47,10 +48,15 @@ configure_file(
 )
 
 add_library(aurora STATIC
+    engine/src/engine.cpp
     engine/src/log.cpp
     engine/src/version.cpp
+    engine/src/vulkan_engine.cpp
+    engine/src/vulkan_surface.cpp
     engine/src/window.cpp
 )
+
+target_link_libraries(aurora PRIVATE Vulkan::Vulkan)
 add_library(Aurora::aurora ALIAS aurora)
 
 target_include_directories(aurora
@@ -85,10 +91,12 @@ target_link_libraries(aurora-viewer PRIVATE aurora_viewer_app aurora_project_opt
 
 if(BUILD_TESTING)
     add_executable(aurora_tests
+        tests/engine_test.cpp
         tests/log_test.cpp
         tests/main.cpp
         tests/mat4_test.cpp
         tests/projection_test.cpp
+        tests/public_headers_test.cpp
         tests/quat_test.cpp
         tests/transform_test.cpp
         tests/vec_test.cpp
@@ -100,7 +108,7 @@ if(BUILD_TESTING)
     target_link_libraries(aurora_tests PRIVATE aurora aurora_viewer_app aurora_project_options)
 
     if(WIN32 AND AURORA_WINDOW_TESTS)
-        target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp)
+        target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp tests/engine_window_test.cpp)
         target_link_libraries(aurora_tests PRIVATE user32)
 
         add_test(NAME viewer_window_acceptance

@@ -1,6 +1,6 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The repository is currently a foundation build: the engine library, the Viewer, the window helper, the test harness, and CI exist, but the renderer does not yet submit Vulkan work. On Windows and on Linux/X11 (including WSLg) the Viewer opens a real window, reports resizes, and exits cleanly on close; the Vulkan clear path is the next foundation ticket.
+Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, and a logical device with one graphics/present queue; the swapchain and clear path are the next foundation tickets. On Windows the Viewer opens a real window, initializes Vulkan, logs the selected device, reports resizes, and exits cleanly on close. On Linux/X11 (including WSLg) the window helper works, but the X11 Vulkan surface is not wired up yet, so the Viewer reports that gap and exits non-zero until the Linux Vulkan ticket lands.
 
 The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
 
@@ -14,6 +14,7 @@ The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions 
 - Ninja 1.11 or newer (bundled with Visual Studio, CMake, or installed separately).
 - An MSVC developer environment: the presets compile with `cl`, so run the commands below from the **x64 Native Tools Command Prompt for VS 2022**, or call
   `VC\Auxiliary\Build\vcvars64.bat` first.
+- The [LunarG Vulkan SDK](https://vulkan.lunarg.com/) 1.3 or newer, with `VULKAN_SDK` set to its install directory. CMake uses it to find the Vulkan headers and the loader import library. Debug builds enable the Khronos validation layer when the SDK provides it.
 
 ### Linux
 
@@ -23,12 +24,13 @@ Tested on Ubuntu 24.04 with GCC 13.
 - CMake 3.25 or newer.
 - Ninja.
 - X11 development headers and library.
+- Vulkan development headers and loader. The Khronos validation layer is optional but recommended for debug runs.
 
 ```sh
-sudo apt install build-essential cmake ninja-build libx11-dev
+sudo apt install build-essential cmake ninja-build libx11-dev libvulkan-dev vulkan-validationlayers
 ```
 
-The foundation build uses X11 for the window helper; Vulkan development headers arrive with the renderer ticket.
+The window helper uses X11. The X11 Vulkan surface is not implemented yet; see the Viewer notes below.
 
 ## Build and test
 
@@ -69,7 +71,9 @@ For release, substitute `linux-gcc-release` in all three commands.
 ./build/linux-gcc-debug/aurora-viewer           # Linux
 ```
 
-On Windows and on Linux/X11 (including WSLg) the Viewer opens a window titled with the Aurora version. Resize it freely — resizes are logged to stdout — and close it to exit with status 0. The Linux Viewer needs a reachable X display; without one it reports that the display could not be opened and exits non-zero.
+On Windows the Viewer opens a window titled with the Aurora version, initializes Vulkan, and logs the selected device, for example `Vulkan device: NVIDIA GeForce GTX 1060 3GB (discrete GPU)`. Resize it freely — resizes are logged to stdout — and close it to exit with status 0.
+
+On Linux/X11 (including WSLg) the window opens, but the engine has no X11 Vulkan surface yet, so the Viewer logs `the X11 Vulkan surface is not implemented yet` and exits non-zero. The Linux Viewer also needs a reachable X display; without one it reports that the display could not be opened and exits non-zero.
 
 Pass `--version` to print the Aurora version and exit with status 0 without opening a window:
 
@@ -111,6 +115,8 @@ Aurora's hand-written math library lives in [`engine/include/aurora/math.hpp`](e
 
 Tests use a hand-written harness in [`tests/harness.hpp`](tests/harness.hpp) — registration via `AURORA_TEST`, assertions via `CHECK`, `CHECK_EQ`, `CHECK_STR_EQ`, and `CHECK_NEAR` — with no third-party test framework. The math tests add tolerance comparisons for vectors, matrices, and quaternions in [`tests/math_test_utils.hpp`](tests/math_test_utils.hpp). `ctest` runs the unit-test executable; inside it, every registered test runs and a non-zero exit status reports failure.
 
+The engine facade's lifecycle contract — statuses and descriptive errors, invalid input, frame and resize before initialization, and idempotent shutdown — is tested headlessly, without a GPU. A compile-time check ([`tests/public_headers_test.cpp`](tests/public_headers_test.cpp)) includes only Aurora's public headers and fails the build if Vulkan's headers leak into them.
+
 Real-window tests are opt-in because they need a desktop and CI has none:
 
 ```sh
@@ -119,8 +125,8 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`. On Linux they create a hidden X11 window, resize it from a second X connection, and send `WM_DELETE_WINDOW`. With the option on, CTest also runs `viewer_window_acceptance`: it launches the real Viewer, resizes its window, requests close, and checks the exit code is 0 and the resize was logged. The Windows check drives the window from PowerShell; the Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) and needs a display such as WSLg. The Viewer's event-loop tests use a fake window and always run.
+On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render a frame, resize, and shut down twice. On Linux they create a hidden X11 window, resize it from a second X connection, and send `WM_DELETE_WINDOW`. With the option on, CTest also runs `viewer_window_acceptance`: it launches the real Viewer, resizes its window, requests close, and checks the exit code is 0 and the resize was logged. The Windows check drives the window from PowerShell; the Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) and needs a display such as WSLg — it stays red until the X11 Vulkan surface lands. The Viewer's event-loop tests use a fake window and a fake engine and always run.
 
 ## Continuous integration
 
-GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Linux job installs `libx11-dev` for the window helper. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks run locally.
+GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Windows job installs the LunarG Vulkan SDK with Chocolatey and exports `VULKAN_SDK`; the Linux job installs `libx11-dev`, `libvulkan-dev`, and `vulkan-validationlayers`. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks run locally.

@@ -35,6 +35,10 @@ _Avoid_: Stage, job
 A resource whose lifetime is limited to one frame.
 _Avoid_: Temporary buffer
 
+**Device**:
+The Vulkan physical device Aurora selects during initialization and renders with. Its type distinguishes discrete, integrated, virtual, and CPU devices; Aurora prefers a discrete device when one satisfies the requirements.
+_Avoid_: Adapter, card
+
 **Viewer**:
 The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
 _Avoid_: Demo app, editor

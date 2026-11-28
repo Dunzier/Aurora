@@ -52,7 +52,10 @@ enum class AlphaMode {
 
 struct LoadedVertex {
     Vec3 position{};
-    Vec2 uv{};
+    Vec3 normal{};   // imported normal; zero when absent
+    Vec4 tangent{};  // xyz direction with handedness in w; zero when absent
+    Vec2 uv{};       // TEXCOORD_0
+    Vec2 uv1{};      // TEXCOORD_1
     Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
@@ -73,12 +76,33 @@ struct LoadedTexture {
     SamplerState sampler;
 };
 
-struct LoadedMaterial {
-    std::string name;
-    Vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f};
+enum class TextureColorSpace {
+    Srgb,
+    Linear,
+};
+
+struct LoadedTextureRef {
     bool has_texture = false;
     std::size_t texture = 0;
     int tex_coord = 0;
+    TextureColorSpace color_space = TextureColorSpace::Linear;
+};
+
+// The glTF core metallic-roughness material. Factors default to the glTF
+// defaults; each texture keeps the colour space its channel expects.
+struct LoadedMaterial {
+    std::string name;
+    Vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f};
+    LoadedTextureRef base_color_texture;
+    float metallic = 1.0f;
+    float roughness = 1.0f;
+    LoadedTextureRef metallic_roughness_texture;
+    LoadedTextureRef normal_texture;
+    float normal_scale = 1.0f;
+    LoadedTextureRef occlusion_texture;
+    float occlusion_strength = 1.0f;
+    Vec3 emissive{0.0f, 0.0f, 0.0f};
+    LoadedTextureRef emissive_texture;
     AlphaMode alpha_mode = AlphaMode::Opaque;
     float alpha_cutoff = 0.5f;
     bool double_sided = false;
@@ -123,8 +147,8 @@ struct LoadedScene {
 
 // Loads a .gltf or .glb file and adapts it to the engine's scene model.
 // Structural problems and filesystem failures are distinguished by the
-// returned status; per-texture decode failures degrade to the base-colour
-// factor and appear in LoadedScene::warnings.
+// returned status; a texture that cannot be decoded drops the channel that
+// references it and appears in LoadedScene::warnings.
 [[nodiscard]] LoadStatus load_scene_file(const std::filesystem::path& path, LoadedScene& scene,
                                          std::string& error);
 

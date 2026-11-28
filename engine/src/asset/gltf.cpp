@@ -1306,6 +1306,41 @@ bool Parser::parse_materials(const JsonValue& root) {
             return false;
         }
         MaterialData data;
+
+        const auto parse_texture = [&](const JsonValue& texture, const std::string& texture_path,
+                                       TextureReference& reference) -> bool {
+            if (!require_object(texture, texture_path)) {
+                return false;
+            }
+            const JsonValue* texture_index = required(texture, "index", texture_path);
+            if (texture_index == nullptr || !read_index(*texture_index, texture_path + ".index",
+                                                        asset_.textures.size(), reference.index)) {
+                return false;
+            }
+            if (const JsonValue* tex_coord = texture.find("texCoord")) {
+                const double value = tex_coord->number();
+                if (!tex_coord->is_number() || value < 0.0 || value > 1.0 ||
+                    std::floor(value) != value) {
+                    return fail(texture_path + ".texCoord must be 0 or 1");
+                }
+                reference.tex_coord = static_cast<int>(value);
+            }
+            return true;
+        };
+
+        const auto read_unit_interval = [&](const JsonValue& value, const std::string& value_path,
+                                            double& output) -> bool {
+            double number = 0.0;
+            if (!read_number(value, value_path, number)) {
+                return false;
+            }
+            if (!std::isfinite(number) || number < 0.0 || number > 1.0) {
+                return fail(value_path + " is outside [0, 1]");
+            }
+            output = number;
+            return true;
+        };
+
         if (const JsonValue* name = object.find("name")) {
             if (!name->is_string()) {
                 return fail(path + ".name must be a string");
@@ -1323,7 +1358,8 @@ bool Parser::parse_materials(const JsonValue& root) {
                     return false;
                 }
                 for (std::size_t component = 0; component < 4; ++component) {
-                    if (values[component] < 0.0 || values[component] > 1.0) {
+                    if (!std::isfinite(values[component]) || values[component] < 0.0 ||
+                        values[component] > 1.0) {
                         return fail(path +
                                     ".pbrMetallicRoughness.baseColorFactor is outside [0, 1]");
                     }
@@ -1331,28 +1367,79 @@ bool Parser::parse_materials(const JsonValue& root) {
                 }
             }
             if (const JsonValue* texture = pbr->find("baseColorTexture")) {
-                if (!require_object(*texture, path + ".pbrMetallicRoughness.baseColorTexture")) {
-                    return false;
-                }
-                const JsonValue* texture_index =
-                    required(*texture, "index", path + ".pbrMetallicRoughness.baseColorTexture");
-                if (texture_index == nullptr ||
-                    !read_index(*texture_index,
-                                path + ".pbrMetallicRoughness.baseColorTexture.index",
-                                asset_.textures.size(), data.base_color_texture.index)) {
+                if (!parse_texture(*texture, path + ".pbrMetallicRoughness.baseColorTexture",
+                                   data.base_color_texture)) {
                     return false;
                 }
                 data.has_base_color_texture = true;
-                if (const JsonValue* tex_coord = texture->find("texCoord")) {
-                    if (!tex_coord->is_number() || tex_coord->number() < 0.0 ||
-                        std::floor(tex_coord->number()) != tex_coord->number()) {
-                        return fail(path +
-                                    ".pbrMetallicRoughness.baseColorTexture.texCoord must be a "
-                                    "non-negative integer");
-                    }
-                    data.base_color_texture.tex_coord = static_cast<int>(tex_coord->number());
+            }
+            if (const JsonValue* factor = pbr->find("metallicFactor")) {
+                if (!read_unit_interval(*factor, path + ".pbrMetallicRoughness.metallicFactor",
+                                        data.metallic_factor)) {
+                    return false;
                 }
             }
+            if (const JsonValue* factor = pbr->find("roughnessFactor")) {
+                if (!read_unit_interval(*factor, path + ".pbrMetallicRoughness.roughnessFactor",
+                                        data.roughness_factor)) {
+                    return false;
+                }
+            }
+            if (const JsonValue* texture = pbr->find("metallicRoughnessTexture")) {
+                if (!parse_texture(*texture,
+                                   path + ".pbrMetallicRoughness.metallicRoughnessTexture",
+                                   data.metallic_roughness_texture)) {
+                    return false;
+                }
+                data.has_metallic_roughness_texture = true;
+            }
+        }
+        if (const JsonValue* normal = object.find("normalTexture")) {
+            const std::string normal_path = path + ".normalTexture";
+            if (!parse_texture(*normal, normal_path, data.normal_texture)) {
+                return false;
+            }
+            data.has_normal_texture = true;
+            if (const JsonValue* scale = normal->find("scale")) {
+                double number = 0.0;
+                if (!read_number(*scale, normal_path + ".scale", number) ||
+                    !std::isfinite(number)) {
+                    return fail(normal_path + ".scale must be a finite number");
+                }
+                data.normal_scale = number;
+            }
+        }
+        if (const JsonValue* occlusion = object.find("occlusionTexture")) {
+            const std::string occlusion_path = path + ".occlusionTexture";
+            if (!parse_texture(*occlusion, occlusion_path, data.occlusion_texture)) {
+                return false;
+            }
+            data.has_occlusion_texture = true;
+            if (const JsonValue* strength = occlusion->find("strength")) {
+                if (!read_unit_interval(*strength, occlusion_path + ".strength",
+                                        data.occlusion_strength)) {
+                    return false;
+                }
+            }
+        }
+        if (const JsonValue* emissive = object.find("emissiveFactor")) {
+            std::vector<double> values;
+            if (!read_vector(*emissive, path + ".emissiveFactor", 3, values)) {
+                return false;
+            }
+            for (std::size_t component = 0; component < 3; ++component) {
+                if (!std::isfinite(values[component]) || values[component] < 0.0 ||
+                    values[component] > 1.0) {
+                    return fail(path + ".emissiveFactor is outside [0, 1]");
+                }
+                data.emissive_factor[component] = values[component];
+            }
+        }
+        if (const JsonValue* texture = object.find("emissiveTexture")) {
+            if (!parse_texture(*texture, path + ".emissiveTexture", data.emissive_texture)) {
+                return false;
+            }
+            data.has_emissive_texture = true;
         }
         if (!read_string(object, "alphaMode", path, data.alpha_mode, false)) {
             return false;

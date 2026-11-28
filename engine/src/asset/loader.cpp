@@ -107,6 +107,10 @@ void append_root(LoadedScene& scene, LoadedNode node) {
     scene.roots.push_back(static_cast<int>(scene.nodes.size() - 1));
 }
 
+const char* uv_attribute_name(int tex_coord) {
+    return tex_coord == 1 ? "TEXCOORD_1" : "TEXCOORD_0";
+}
+
 class Loader {
 public:
     Loader(const GltfAsset& asset, LoadedScene& scene, std::string& error)
@@ -124,6 +128,13 @@ private:
     [[nodiscard]] std::optional<std::size_t> resolve_texture(std::size_t texture);
     [[nodiscard]] std::size_t default_material();
     [[nodiscard]] bool read_positions(std::size_t accessor, std::vector<Vec3>& positions);
+    [[nodiscard]] bool read_float_attribute(const std::size_t* accessor, std::size_t count,
+                                            std::size_t components, const char* name,
+                                            std::vector<float>& values);
+    [[nodiscard]] bool read_normals(const std::size_t* accessor, std::size_t count,
+                                    std::vector<Vec3>& normals);
+    [[nodiscard]] bool read_tangents(const std::size_t* accessor, std::size_t count,
+                                     std::vector<Vec4>& tangents);
     [[nodiscard]] bool read_uvs(const std::size_t* accessor, std::size_t count,
                                 std::vector<Vec2>& uvs);
     [[nodiscard]] bool read_colors(const std::size_t* accessor, std::size_t count,
@@ -187,7 +198,7 @@ std::optional<std::size_t> Loader::resolve_texture(std::size_t texture) {
     if (!source.has_source) {
         slot.texture = std::nullopt;
         warn("texture " + std::to_string(texture) +
-             " has no image source and the material uses its base-colour factor");
+             " has no image source; the channel that references it is ignored");
         return std::nullopt;
     }
     std::vector<std::uint8_t> bytes;
@@ -196,14 +207,14 @@ std::optional<std::size_t> Loader::resolve_texture(std::size_t texture) {
     if (!load_image_bytes(asset_, source.source, bytes, mime_type, decode_error)) {
         slot.texture = std::nullopt;
         warn("texture " + std::to_string(texture) + " could not be loaded: " + decode_error +
-             "; the material uses its base-colour factor");
+             "; the channel that references it is ignored");
         return std::nullopt;
     }
     Image image;
     if (!decode_image(bytes, mime_type, image, decode_error)) {
         slot.texture = std::nullopt;
         warn("texture " + std::to_string(texture) + " could not be decoded: " + decode_error +
-             "; the material uses its base-colour factor");
+             "; the channel that references it is ignored");
         return std::nullopt;
     }
     LoadedTexture loaded;
@@ -224,6 +235,13 @@ bool Loader::build_materials() {
                                static_cast<float>(source.base_color_factor[1]),
                                static_cast<float>(source.base_color_factor[2]),
                                static_cast<float>(source.base_color_factor[3])};
+        material.metallic = static_cast<float>(source.metallic_factor);
+        material.roughness = static_cast<float>(source.roughness_factor);
+        material.normal_scale = static_cast<float>(source.normal_scale);
+        material.occlusion_strength = static_cast<float>(source.occlusion_strength);
+        material.emissive = {static_cast<float>(source.emissive_factor[0]),
+                             static_cast<float>(source.emissive_factor[1]),
+                             static_cast<float>(source.emissive_factor[2])};
         material.double_sided = source.double_sided;
         if (source.alpha_mode == "MASK") {
             material.alpha_mode = AlphaMode::Mask;
@@ -235,21 +253,30 @@ bool Loader::build_materials() {
                      " uses BLEND alpha, which is not supported; it is rendered as OPAQUE");
             }
         }
-        if (source.has_base_color_texture) {
-            material.tex_coord = source.base_color_texture.tex_coord;
-            if (material.tex_coord != 0 && material.tex_coord != 1) {
-                warn("material " + std::to_string(index) + " uses TEXCOORD_" +
-                     std::to_string(material.tex_coord) +
-                     ", which is not supported; the base-colour texture is ignored");
-            } else {
-                const std::optional<std::size_t> texture =
-                    resolve_texture(source.base_color_texture.index);
-                if (texture.has_value()) {
-                    material.has_texture = true;
-                    material.texture = *texture;
-                }
+
+        const auto resolve = [&](LoadedTextureRef& slot, const TextureReference& reference,
+                                 bool present, TextureColorSpace color_space) {
+            slot.color_space = color_space;
+            slot.tex_coord = reference.tex_coord;
+            if (!present) {
+                return;
             }
-        }
+            const std::optional<std::size_t> texture = resolve_texture(reference.index);
+            if (texture.has_value()) {
+                slot.has_texture = true;
+                slot.texture = *texture;
+            }
+        };
+        resolve(material.base_color_texture, source.base_color_texture,
+                source.has_base_color_texture, TextureColorSpace::Srgb);
+        resolve(material.metallic_roughness_texture, source.metallic_roughness_texture,
+                source.has_metallic_roughness_texture, TextureColorSpace::Linear);
+        resolve(material.normal_texture, source.normal_texture, source.has_normal_texture,
+                TextureColorSpace::Linear);
+        resolve(material.occlusion_texture, source.occlusion_texture, source.has_occlusion_texture,
+                TextureColorSpace::Linear);
+        resolve(material.emissive_texture, source.emissive_texture, source.has_emissive_texture,
+                TextureColorSpace::Srgb);
         scene_.materials.push_back(std::move(material));
     }
     return true;
@@ -297,6 +324,66 @@ bool Loader::read_positions(std::size_t accessor, std::vector<Vec3>& positions) 
     return true;
 }
 
+bool Loader::read_float_attribute(const std::size_t* accessor, std::size_t count,
+                                  std::size_t components, const char* name,
+                                  std::vector<float>& values) {
+    values.clear();
+    if (accessor == nullptr) {
+        return true;
+    }
+    const AccessorData& data = asset_.accessors[*accessor];
+    const char* type = components == 3 ? "VEC3" : "VEC4";
+    if (data.type != type || data.component_type != kComponentFloat) {
+        return fail(std::string(name) + " must be a " + type + " float accessor");
+    }
+    if (data.count != count) {
+        return fail(std::string("a ") + name + " accessor count does not match POSITION");
+    }
+    std::string error;
+    if (!read_accessor_floats(asset_, *accessor, values, error)) {
+        return fail(std::string("cannot read ") + name + " data: " + error);
+    }
+    for (float value : values) {
+        if (!std::isfinite(value)) {
+            return fail(std::string(name) + " data contains a non-finite value");
+        }
+    }
+    return true;
+}
+
+bool Loader::read_normals(const std::size_t* accessor, std::size_t count,
+                          std::vector<Vec3>& normals) {
+    normals.assign(count, Vec3{0.0f, 0.0f, 0.0f});
+    std::vector<float> values;
+    if (!read_float_attribute(accessor, count, 3, "NORMAL", values)) {
+        return false;
+    }
+    if (accessor == nullptr) {
+        return true;
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        normals[index] = {values[index * 3], values[index * 3 + 1], values[index * 3 + 2]};
+    }
+    return true;
+}
+
+bool Loader::read_tangents(const std::size_t* accessor, std::size_t count,
+                           std::vector<Vec4>& tangents) {
+    tangents.assign(count, Vec4{0.0f, 0.0f, 0.0f, 0.0f});
+    std::vector<float> values;
+    if (!read_float_attribute(accessor, count, 4, "TANGENT", values)) {
+        return false;
+    }
+    if (accessor == nullptr) {
+        return true;
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        tangents[index] = {values[index * 4], values[index * 4 + 1], values[index * 4 + 2],
+                           values[index * 4 + 3]};
+    }
+    return true;
+}
+
 bool Loader::read_uvs(const std::size_t* accessor, std::size_t count, std::vector<Vec2>& uvs) {
     uvs.assign(count, Vec2{0.0f, 0.0f});
     if (accessor == nullptr) {
@@ -308,6 +395,9 @@ bool Loader::read_uvs(const std::size_t* accessor, std::size_t count, std::vecto
          data.component_type != kComponentUnsignedShort)) {
         warn("a TEXCOORD attribute has an unsupported type or component and was ignored");
         return true;
+    }
+    if (data.count != count) {
+        return fail("a TEXCOORD accessor count does not match POSITION");
     }
     std::vector<float> values;
     std::string error;
@@ -332,6 +422,9 @@ bool Loader::read_colors(const std::size_t* accessor, std::size_t count,
          data.component_type != kComponentUnsignedShort)) {
         warn("COLOR_0 has an unsupported type or component and was ignored");
         return true;
+    }
+    if (data.count != count) {
+        return fail("a COLOR_0 accessor count does not match POSITION");
     }
     std::vector<float> values;
     std::string error;
@@ -409,23 +502,51 @@ bool Loader::build_primitive(const PrimitiveData& primitive, LoadedPrimitive& ou
         material_index = default_material();
     }
 
-    const LoadedMaterial& material = scene_.materials[material_index];
-    const std::size_t* uv_accessor = find_attribute(primitive, "TEXCOORD_0");
-    if (material.has_texture) {
-        const char* required_name = material.tex_coord == 1 ? "TEXCOORD_1" : "TEXCOORD_0";
-        uv_accessor = find_attribute(primitive, required_name);
-        if (uv_accessor == nullptr) {
-            warn("a material uses " + std::string(required_name) +
-                 " but its primitive does not define it; the base-colour texture is ignored");
-            LoadedMaterial clone = material;
-            clone.has_texture = false;
-            scene_.materials.push_back(std::move(clone));
-            material_index = scene_.materials.size() - 1;
-            uv_accessor = find_attribute(primitive, "TEXCOORD_0");
+    // A texture whose UV set this primitive lacks is dropped for this
+    // primitive only, so a shared material keeps its channels for primitives
+    // that do define the attribute.
+    const auto uv_missing = [&](const LoadedTextureRef& slot) {
+        if (!slot.has_texture) {
+            return false;
         }
+        return find_attribute(primitive, uv_attribute_name(slot.tex_coord)) == nullptr;
+    };
+    const LoadedMaterial& material = scene_.materials[material_index];
+    if (uv_missing(material.base_color_texture) ||
+        uv_missing(material.metallic_roughness_texture) || uv_missing(material.normal_texture) ||
+        uv_missing(material.occlusion_texture) || uv_missing(material.emissive_texture)) {
+        LoadedMaterial clone = material;
+        const auto drop = [&](LoadedTextureRef& slot, const char* channel) {
+            if (!uv_missing(slot)) {
+                return;
+            }
+            slot.has_texture = false;
+            warn(std::string("a material uses ") + uv_attribute_name(slot.tex_coord) +
+                 " but its primitive does not define it; the " + channel + " texture is ignored");
+        };
+        drop(clone.base_color_texture, "base-colour");
+        drop(clone.metallic_roughness_texture, "metallic-roughness");
+        drop(clone.normal_texture, "normal");
+        drop(clone.occlusion_texture, "occlusion");
+        drop(clone.emissive_texture, "emissive");
+        scene_.materials.push_back(std::move(clone));
+        material_index = scene_.materials.size() - 1;
+    }
+
+    std::vector<Vec3> normals;
+    if (!read_normals(find_attribute(primitive, "NORMAL"), vertex_count, normals)) {
+        return false;
+    }
+    std::vector<Vec4> tangents;
+    if (!read_tangents(find_attribute(primitive, "TANGENT"), vertex_count, tangents)) {
+        return false;
     }
     std::vector<Vec2> uvs;
-    if (!read_uvs(uv_accessor, vertex_count, uvs)) {
+    if (!read_uvs(find_attribute(primitive, "TEXCOORD_0"), vertex_count, uvs)) {
+        return false;
+    }
+    std::vector<Vec2> uvs1;
+    if (!read_uvs(find_attribute(primitive, "TEXCOORD_1"), vertex_count, uvs1)) {
         return false;
     }
     std::vector<Vec4> colors;
@@ -435,7 +556,13 @@ bool Loader::build_primitive(const PrimitiveData& primitive, LoadedPrimitive& ou
 
     output.vertices.resize(vertex_count);
     for (std::size_t index = 0; index < vertex_count; ++index) {
-        output.vertices[index] = {positions[index], uvs[index], colors[index]};
+        LoadedVertex& vertex = output.vertices[index];
+        vertex.position = positions[index];
+        vertex.normal = normals[index];
+        vertex.tangent = tangents[index];
+        vertex.uv = uvs[index];
+        vertex.uv1 = uvs1[index];
+        vertex.color = colors[index];
     }
     if (!read_indices(primitive, vertex_count, output.indices)) {
         return false;

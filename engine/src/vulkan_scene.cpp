@@ -28,7 +28,7 @@ struct PushConstants {
 };
 
 static_assert(sizeof(PushConstants) == 88, "push constants must match the shader block");
-static_assert(sizeof(aurora::asset::LoadedVertex) == 36,
+static_assert(sizeof(aurora::asset::LoadedVertex) == 72,
               "the vertex layout must stay tightly packed");
 
 constexpr std::uint32_t kFlagHasTexture = 1U;
@@ -1058,9 +1058,10 @@ bool SceneRenderer::render(VkCommandBuffer command_buffer, std::uint64_t scene_i
 
             VkDescriptorSet texture_set = default_texture_.descriptor;
             std::uint32_t flags = 0;
-            if (material.has_texture && material.texture < gpu.textures.size() &&
-                gpu.textures[material.texture].descriptor != VK_NULL_HANDLE) {
-                texture_set = gpu.textures[material.texture].descriptor;
+            if (material.base_color_texture.has_texture &&
+                material.base_color_texture.texture < gpu.textures.size() &&
+                gpu.textures[material.base_color_texture.texture].descriptor != VK_NULL_HANDLE) {
+                texture_set = gpu.textures[material.base_color_texture.texture].descriptor;
                 flags |= kFlagHasTexture;
             }
             if (material.alpha_mode == asset::AlphaMode::Mask) {

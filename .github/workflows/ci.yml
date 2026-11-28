@@ -6,6 +6,18 @@ on:
   pull_request:
 
 jobs:
+  format:
+    name: C++ formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format
+        run: python3 -m pip install --user --break-system-packages clang-format==19.1.5
+      - name: Check formatting
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          bash scripts/check-format.sh
+
   windows:
     name: Windows MSVC (${{ matrix.preset }})
     runs-on: windows-latest

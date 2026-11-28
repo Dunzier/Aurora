@@ -88,6 +88,7 @@ engine/src/              engine implementation
 platform/win32/          Win32 window backend
 viewer/                  reference application
 tests/                   unit tests and the hand-written test harness
+scripts/                 agent build, format, and worktree helpers
 CMakePresets.json        configure, build, and test presets
 docs/                    ADRs, roadmap, milestone briefs
 ```
@@ -116,8 +117,8 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-They create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`. The Viewer's event-loop tests use a fake window and always run.
+They create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`. With the option on, CTest also runs `viewer_window_acceptance`: it launches the real Viewer, resizes its window, sends `WM_CLOSE`, and checks the exit code is 0 and the resize was logged. The Viewer's event-loop tests use a fake window and always run.
 
 ## Continuous integration
 
-GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. Warnings in Aurora's own code fail the build. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window check runs locally.
+GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks run locally.

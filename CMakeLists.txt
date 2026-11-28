@@ -98,6 +98,13 @@ if(BUILD_TESTING)
     if(WIN32 AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp)
         target_link_libraries(aurora_tests PRIVATE user32)
+
+        add_test(NAME viewer_window_acceptance
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1
+                -Viewer $<TARGET_FILE:aurora-viewer>
+                -ExpectedVersion ${PROJECT_VERSION}
+        )
     endif()
 
     add_test(NAME aurora_tests COMMAND aurora_tests)

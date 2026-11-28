@@ -11,3 +11,13 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Agent operations
+
+### Environment
+
+Windows builds go through `scripts/with-msvc.cmd`. WSL toolchain paths, missing development headers, and the format check live in `docs/agents/environment.md`.
+
+### Parallel work
+
+Run one agent per git worktree, never two in one checkout. See `docs/agents/parallel-work.md`.

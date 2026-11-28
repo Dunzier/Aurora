@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -71,6 +72,7 @@ struct GraphImage {
     VkImageView view = VK_NULL_HANDLE;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    std::uint32_t layer_count = 1;
 };
 
 // The dynamic-rendering attachment a pass opens for an image.
@@ -84,8 +86,10 @@ struct GraphAttachment {
 
 // One declared pass as the executor records it: optional color and depth
 // attachments for the dynamic-rendering scope and the work inside it.
-// `record` may be empty for a pass that only clears; a pass without
-// attachments records its work without opening a scope.
+// `record` may be empty for a pass that only clears. A pass without
+// attachments opens its own rendering scopes inside `record`; the shadow pass
+// uses this to render each array layer separately while the graph still owns
+// the image's ordering and barriers.
 struct GraphPass {
     std::optional<GraphAttachment> color;
     std::optional<GraphAttachment> depth;
@@ -93,7 +97,7 @@ struct GraphPass {
 };
 
 // Maps one planned barrier to the synchronization2 form. The image supplies
-// the handle and aspect.
+// the handle, aspect, and layer count.
 [[nodiscard]] VkImageMemoryBarrier2 to_vulkan_barrier(const PlannedBarrier& planned,
                                                       const GraphImage& image) noexcept;
 
@@ -111,9 +115,10 @@ void record_barriers(VkCommandBuffer command_buffer, std::span<const PlannedBarr
                                        std::span<GraphImage> images, VkExtent2D extent,
                                        std::string& error);
 
-// Owns the frame graph's persistent images. The depth image is allocated for
-// the swapchain extent, recreated on resize, and keeps its layout across
-// frames. The device must be idle before destroy or recreate.
+// Owns the frame graph's persistent images: the swapchain-sized depth image,
+// recreated on resize, and the fixed-size four-layer shadow map. Both keep
+// their layouts across frames. The device must be idle before destroy or
+// recreate.
 class GraphResourcePool {
 public:
     GraphResourcePool() = default;
@@ -143,15 +148,53 @@ public:
         depth_written_ = true;
     }
 
+    static constexpr std::uint32_t kShadowMapSize = 2048;
+    static constexpr std::uint32_t kShadowLayerCount = 4;
+
+    [[nodiscard]] VkFormat shadow_format() const noexcept {
+        return shadow_format_;
+    }
+    [[nodiscard]] VkImageLayout shadow_layout() const noexcept;
+    [[nodiscard]] const GraphImage& shadow() const noexcept {
+        return shadow_;
+    }
+    [[nodiscard]] VkImageView shadow_view() const noexcept {
+        return shadow_.view;
+    }
+    [[nodiscard]] VkImageView shadow_layer_view(std::uint32_t layer) const noexcept {
+        return layer < shadow_layer_views_.size() ? shadow_layer_views_[layer] : VK_NULL_HANDLE;
+    }
+    [[nodiscard]] VkSampler shadow_sampler() const noexcept {
+        return shadow_sampler_;
+    }
+    [[nodiscard]] bool shadow_written() const noexcept {
+        return shadow_written_;
+    }
+
+    // Records that a frame used the shadow map and left it in `layout`.
+    void record_shadow_use(VkImageLayout layout) noexcept {
+        shadow_.layout = layout;
+        shadow_written_ = true;
+    }
+
 private:
     [[nodiscard]] bool create_depth(VkDevice device, VkExtent2D extent, std::string& error);
     void destroy_depth(VkDevice device) noexcept;
+    [[nodiscard]] bool create_shadow(VkDevice device, std::string& error);
+    void destroy_shadow(VkDevice device) noexcept;
 
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
     GraphImage depth_{};
     VkDeviceMemory depth_memory_ = VK_NULL_HANDLE;
     bool depth_written_ = false;
+
+    VkFormat shadow_format_ = VK_FORMAT_UNDEFINED;
+    GraphImage shadow_{};
+    VkDeviceMemory shadow_memory_ = VK_NULL_HANDLE;
+    std::array<VkImageView, kShadowLayerCount> shadow_layer_views_{};
+    VkSampler shadow_sampler_ = VK_NULL_HANDLE;
+    bool shadow_written_ = false;
 };
 
 // Builds a plan from image and pass declarations. Every pass that writes an

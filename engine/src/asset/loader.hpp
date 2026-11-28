@@ -145,6 +145,19 @@ struct LoadedScene {
     std::vector<std::string> warnings;
 };
 
+// The world-space bounding sphere of every node that carries a mesh. An
+// empty scene keeps the default radius so cameras and light fits stay finite.
+struct SceneSphere {
+    Vec3 center{};
+    float radius = 1.0F;
+};
+
+[[nodiscard]] SceneSphere scene_sphere(const LoadedScene& scene);
+
+// Same, reusing world matrices already computed for the nodes. `world` must be
+// indexed like LoadedScene::nodes; otherwise the default sphere is returned.
+[[nodiscard]] SceneSphere scene_sphere(const LoadedScene& scene, std::span<const Mat4> world);
+
 // Loads a .gltf or .glb file and adapts it to the engine's scene model.
 // Structural problems and filesystem failures are distinguished by the
 // returned status; a texture that cannot be decoded drops the channel that

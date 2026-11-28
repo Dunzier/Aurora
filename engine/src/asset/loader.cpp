@@ -675,43 +675,9 @@ bool Loader::build_hierarchy() {
 }
 
 void Loader::synthesize_camera() {
-    const std::vector<Mat4> world = world_transforms(scene_);
-
-    Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
-                 std::numeric_limits<float>::max()};
-    Vec3 maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
-                 std::numeric_limits<float>::lowest()};
-    bool have_bounds = false;
-    for (std::size_t node_index = 0; node_index < scene_.nodes.size(); ++node_index) {
-        const LoadedNode& node = scene_.nodes[node_index];
-        if (node.mesh < 0) {
-            continue;
-        }
-        const Mat4& matrix = world[node_index];
-        for (const LoadedPrimitive& primitive :
-             scene_.meshes[static_cast<std::size_t>(node.mesh)].primitives) {
-            for (const LoadedVertex& vertex : primitive.vertices) {
-                const Vec3 point = matrix.transform_point(vertex.position);
-                minimum.x = std::min(minimum.x, point.x);
-                minimum.y = std::min(minimum.y, point.y);
-                minimum.z = std::min(minimum.z, point.z);
-                maximum.x = std::max(maximum.x, point.x);
-                maximum.y = std::max(maximum.y, point.y);
-                maximum.z = std::max(maximum.z, point.z);
-                have_bounds = true;
-            }
-        }
-    }
-    Vec3 center{};
-    float radius = 1.0f;
-    if (have_bounds) {
-        center = (minimum + maximum) * 0.5f;
-        const Vec3 extent = (maximum - minimum) * 0.5f;
-        radius = extent.length();
-        if (radius < 1e-4f) {
-            radius = 1e-4f;
-        }
-    }
+    const SceneSphere sphere = scene_sphere(scene_);
+    const Vec3 center = sphere.center;
+    const float radius = sphere.radius;
 
     constexpr float kFieldOfView = 0.785398163f;
     const Vec3 direction = Vec3{1.0f, 0.8f, 1.0f}.normalized();
@@ -834,6 +800,51 @@ std::vector<Mat4> world_transforms(const LoadedScene& scene) {
         compute(index);
     }
     return world;
+}
+
+SceneSphere scene_sphere(const LoadedScene& scene) {
+    const std::vector<Mat4> world = world_transforms(scene);
+    return scene_sphere(scene, world);
+}
+
+SceneSphere scene_sphere(const LoadedScene& scene, std::span<const Mat4> world) {
+    SceneSphere sphere;
+    if (world.size() != scene.nodes.size()) {
+        return sphere;
+    }
+
+    Vec3 minimum{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                 std::numeric_limits<float>::max()};
+    Vec3 maximum{std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(),
+                 std::numeric_limits<float>::lowest()};
+    bool have_bounds = false;
+    for (std::size_t node_index = 0; node_index < scene.nodes.size(); ++node_index) {
+        const LoadedNode& node = scene.nodes[node_index];
+        if (node.mesh < 0 || static_cast<std::size_t>(node.mesh) >= scene.meshes.size()) {
+            continue;
+        }
+        const Mat4& matrix = world[node_index];
+        for (const LoadedPrimitive& primitive :
+             scene.meshes[static_cast<std::size_t>(node.mesh)].primitives) {
+            for (const LoadedVertex& vertex : primitive.vertices) {
+                const Vec3 point = matrix.transform_point(vertex.position);
+                minimum.x = std::min(minimum.x, point.x);
+                minimum.y = std::min(minimum.y, point.y);
+                minimum.z = std::min(minimum.z, point.z);
+                maximum.x = std::max(maximum.x, point.x);
+                maximum.y = std::max(maximum.y, point.y);
+                maximum.z = std::max(maximum.z, point.z);
+                have_bounds = true;
+            }
+        }
+    }
+    if (!have_bounds) {
+        return sphere;
+    }
+    sphere.center = (minimum + maximum) * 0.5f;
+    const float radius = ((maximum - minimum) * 0.5f).length();
+    sphere.radius = std::max(radius, 1e-4f);
+    return sphere;
 }
 
 }  // namespace aurora::asset

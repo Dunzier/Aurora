@@ -483,8 +483,17 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     if (!graph_resources_.create(physical_device_, device_, swapchain_.extent(), error)) {
         return fail_initialize();
     }
+    ShadowMap shadow_map;
+    shadow_map.format = graph_resources_.shadow_format();
+    shadow_map.layout = graph_resources_.shadow_layout();
+    shadow_map.view = graph_resources_.shadow_view();
+    shadow_map.sampler = graph_resources_.shadow_sampler();
+    for (std::uint32_t layer = 0; layer < ShadowMap::kLayerCount; ++layer) {
+        shadow_map.layer_views[layer] = graph_resources_.shadow_layer_view(layer);
+    }
     if (!scene_renderer_.create(physical_device_, device_, queue_, queue_family_,
-                                swapchain_.format(), graph_resources_.depth_format(), error)) {
+                                swapchain_.format(), graph_resources_.depth_format(), shadow_map,
+                                error)) {
         return fail_initialize();
     }
 
@@ -561,6 +570,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     constexpr VkAccessFlags2 kDepthAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     constexpr std::uint32_t kColorImage = 0;
     constexpr std::uint32_t kDepthImage = 1;
+    constexpr std::uint32_t kShadowImage = 2;
 
     GraphImage color_image;
     color_image.image = swapchain_.images()[image_index];
@@ -579,6 +589,12 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     image_descs.push_back(color_desc);
 
     const bool draws_scene = scene != nullptr;
+    if (draws_scene &&
+        !scene_renderer_.prepare_frame(scene_id, *scene, current_frame_, extent, error)) {
+        return false;
+    }
+    const bool shadows = draws_scene && scene_renderer_.shadows_enabled(current_frame_);
+
     if (draws_scene) {
         images.push_back(graph_resources_.depth());
         ImageDesc depth_desc;
@@ -592,6 +608,23 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
             depth_desc.initial_access = kDepthAccess;
         }
         image_descs.push_back(depth_desc);
+
+        if (shadows) {
+            images.push_back(graph_resources_.shadow());
+            ImageDesc shadow_desc;
+            shadow_desc.name = "shadow";
+            shadow_desc.format = graph_resources_.shadow_format();
+            shadow_desc.extent = {GraphResourcePool::kShadowMapSize,
+                                  GraphResourcePool::kShadowMapSize};
+            shadow_desc.usage =
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            shadow_desc.initial_layout = graph_resources_.shadow().layout;
+            if (graph_resources_.shadow_written()) {
+                shadow_desc.initial_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+                shadow_desc.initial_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            }
+            image_descs.push_back(shadow_desc);
+        }
     }
 
     VkClearValue clear{};
@@ -607,11 +640,34 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     color_attachment.store = VK_ATTACHMENT_STORE_OP_STORE;
     color_attachment.clear_value = clear;
 
+    std::vector<PassDesc> pass_descs;
+    std::vector<GraphPass> graph_passes;
+
+    if (shadows) {
+        PassDesc shadow_desc;
+        shadow_desc.name = "shadow";
+        shadow_desc.writes.push_back(
+            {kShadowImage, graph_resources_.shadow_layout(), kDepthStage, kDepthAccess});
+        GraphPass shadow_pass;
+        shadow_pass.record = [this, scene_id, scene](VkCommandBuffer command_buffer,
+                                                     std::string& record_error) {
+            return scene_renderer_.render_shadow(command_buffer, scene_id, *scene, current_frame_,
+                                                 record_error);
+        };
+        pass_descs.push_back(std::move(shadow_desc));
+        graph_passes.push_back(std::move(shadow_pass));
+    }
+
     PassDesc pass_desc;
     GraphPass pass;
     pass.color = color_attachment;
     if (draws_scene) {
         pass_desc.name = "opaque";
+        if (shadows) {
+            pass_desc.reads.push_back({kShadowImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT});
+        }
         pass_desc.writes.push_back(
             {kColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
         pass_desc.writes.push_back(
@@ -634,9 +690,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         pass_desc.writes.push_back(
             {kColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
     }
-
-    const std::vector<PassDesc> pass_descs{pass_desc};
-    std::vector<GraphPass> graph_passes;
+    pass_descs.push_back(std::move(pass_desc));
     graph_passes.push_back(std::move(pass));
 
     FramePlan plan;
@@ -648,6 +702,9 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     }
     if (draws_scene) {
         graph_resources_.record_depth_use(images[kDepthImage].layout);
+        if (shadows) {
+            graph_resources_.record_shadow_use(images[kShadowImage].layout);
+        }
     }
 
     // Presentation is outside the frame graph: the swapchain image leaves the

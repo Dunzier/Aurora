@@ -259,7 +259,7 @@ VkImageMemoryBarrier2 to_vulkan_barrier(const PlannedBarrier& planned,
     barrier.subresourceRange.baseMipLevel = 0;
     barrier.subresourceRange.levelCount = 1;
     barrier.subresourceRange.baseArrayLayer = 0;
-    barrier.subresourceRange.layerCount = 1;
+    barrier.subresourceRange.layerCount = image.layer_count;
     return barrier;
 }
 
@@ -370,12 +370,21 @@ VkImageAspectFlags depth_aspect(VkFormat format) {
     }
 }
 
+VkImageLayout depth_attachment_layout(const GraphImage& image) {
+    return (image.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0
+               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+               : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+}
+
 }  // namespace
 
 bool GraphResourcePool::create(VkPhysicalDevice physical_device, VkDevice device, VkExtent2D extent,
                                std::string& error) {
     physical_device_ = physical_device;
-    return create_depth(device, extent, error);
+    if (!create_depth(device, extent, error)) {
+        return false;
+    }
+    return create_shadow(device, error);
 }
 
 bool GraphResourcePool::recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error) {
@@ -385,14 +394,18 @@ bool GraphResourcePool::recreate_swapchain(VkDevice device, VkExtent2D extent, s
 
 void GraphResourcePool::destroy(VkDevice device) noexcept {
     destroy_depth(device);
+    destroy_shadow(device);
     physical_device_ = VK_NULL_HANDLE;
     depth_format_ = VK_FORMAT_UNDEFINED;
+    shadow_format_ = VK_FORMAT_UNDEFINED;
 }
 
 VkImageLayout GraphResourcePool::depth_layout() const noexcept {
-    return (depth_.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0
-               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-               : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    return depth_attachment_layout(depth_);
+}
+
+VkImageLayout GraphResourcePool::shadow_layout() const noexcept {
+    return depth_attachment_layout(shadow_);
 }
 
 bool GraphResourcePool::create_depth(VkDevice device, VkExtent2D extent, std::string& error) {
@@ -497,6 +510,163 @@ void GraphResourcePool::destroy_depth(VkDevice device) noexcept {
     depth_ = GraphImage{};
     depth_memory_ = VK_NULL_HANDLE;
     depth_written_ = false;
+}
+
+bool GraphResourcePool::create_shadow(VkDevice device, std::string& error) {
+    if (shadow_format_ == VK_FORMAT_UNDEFINED) {
+        // The shader samples through a comparison sampler, which needs the
+        // depth-comparison feature as well as attachment and sampling support.
+        const VkFormat candidates[] = {
+            VK_FORMAT_D32_SFLOAT,        VK_FORMAT_D32_SFLOAT_S8_UINT,
+            VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_X8_D24_UNORM_PACK32,
+            VK_FORMAT_D16_UNORM,
+        };
+        const VkFormatFeatureFlags2 required =
+            VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT |
+            VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+            VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT;
+        for (VkFormat candidate : candidates) {
+            VkFormatProperties3 properties3{};
+            properties3.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3;
+            VkFormatProperties2 properties{};
+            properties.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+            properties.pNext = &properties3;
+            vkGetPhysicalDeviceFormatProperties2(physical_device_, candidate, &properties);
+            if ((properties3.optimalTilingFeatures & required) == required) {
+                shadow_format_ = candidate;
+                break;
+            }
+        }
+        if (shadow_format_ == VK_FORMAT_UNDEFINED) {
+            error = "no depth format supports comparison-sampled shadow maps";
+            return false;
+        }
+    }
+
+    VkImageCreateInfo image_info{};
+    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image_info.imageType = VK_IMAGE_TYPE_2D;
+    image_info.format = shadow_format_;
+    image_info.extent = {kShadowMapSize, kShadowMapSize, 1};
+    image_info.mipLevels = 1;
+    image_info.arrayLayers = kShadowLayerCount;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkResult result = vkCreateImage(device, &image_info, nullptr, &shadow_.image);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateImage", result);
+        return false;
+    }
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device, shadow_.image, &requirements);
+    const std::uint32_t memory_type = find_memory_type(
+        physical_device_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
+        error = "no device-local memory type for the shadow map";
+        destroy_shadow(device);
+        return false;
+    }
+    VkMemoryAllocateInfo allocation{};
+    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = memory_type;
+    result = vkAllocateMemory(device, &allocation, nullptr, &shadow_memory_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkAllocateMemory", result);
+        destroy_shadow(device);
+        return false;
+    }
+    result = vkBindImageMemory(device, shadow_.image, shadow_memory_, 0);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkBindImageMemory", result);
+        destroy_shadow(device);
+        return false;
+    }
+
+    const VkImageAspectFlags aspect = depth_aspect(shadow_format_);
+    VkImageViewCreateInfo view_info{};
+    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_info.image = shadow_.image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    view_info.format = shadow_format_;
+    view_info.subresourceRange.aspectMask = aspect;
+    view_info.subresourceRange.levelCount = 1;
+    view_info.subresourceRange.layerCount = kShadowLayerCount;
+    result = vkCreateImageView(device, &view_info, nullptr, &shadow_.view);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateImageView", result);
+        destroy_shadow(device);
+        return false;
+    }
+    for (std::uint32_t layer = 0; layer < kShadowLayerCount; ++layer) {
+        VkImageViewCreateInfo layer_info = view_info;
+        layer_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        layer_info.subresourceRange.baseArrayLayer = layer;
+        layer_info.subresourceRange.layerCount = 1;
+        result = vkCreateImageView(device, &layer_info, nullptr, &shadow_layer_views_[layer]);
+        if (result != VK_SUCCESS) {
+            error = vk_failure("vkCreateImageView", result);
+            destroy_shadow(device);
+            return false;
+        }
+    }
+
+    VkSamplerCreateInfo sampler_info{};
+    sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    // The fragment shader performs its own 3x3 PCF gather, so each lookup
+    // must return one shadow-map texel.
+    sampler_info.magFilter = VK_FILTER_NEAREST;
+    sampler_info.minFilter = VK_FILTER_NEAREST;
+    sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler_info.compareEnable = VK_TRUE;
+    sampler_info.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    sampler_info.maxLod = 0.0F;
+    result = vkCreateSampler(device, &sampler_info, nullptr, &shadow_sampler_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateSampler", result);
+        destroy_shadow(device);
+        return false;
+    }
+
+    shadow_.aspect = aspect;
+    shadow_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    shadow_.layer_count = kShadowLayerCount;
+    shadow_written_ = false;
+    return true;
+}
+
+void GraphResourcePool::destroy_shadow(VkDevice device) noexcept {
+    if (device != VK_NULL_HANDLE) {
+        for (VkImageView& layer_view : shadow_layer_views_) {
+            if (layer_view != VK_NULL_HANDLE) {
+                vkDestroyImageView(device, layer_view, nullptr);
+            }
+        }
+        if (shadow_sampler_ != VK_NULL_HANDLE) {
+            vkDestroySampler(device, shadow_sampler_, nullptr);
+        }
+        if (shadow_.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device, shadow_.view, nullptr);
+        }
+        if (shadow_.image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, shadow_.image, nullptr);
+        }
+        if (shadow_memory_ != VK_NULL_HANDLE) {
+            vkFreeMemory(device, shadow_memory_, nullptr);
+        }
+    }
+    shadow_ = GraphImage{};
+    shadow_layer_views_ = {};
+    shadow_sampler_ = VK_NULL_HANDLE;
+    shadow_memory_ = VK_NULL_HANDLE;
+    shadow_written_ = false;
 }
 
 }  // namespace aurora::detail

@@ -42,6 +42,7 @@ struct FrustumCorners {
 // One depth range of the view frustum with its light view-projection.
 struct Cascade {
     float split = 0.0F;
+    float texel_size = 0.0F;  // world units per shadow-map texel
     Mat4 view_projection;
 };
 

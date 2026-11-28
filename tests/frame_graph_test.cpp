@@ -452,6 +452,7 @@ AURORA_TEST(frame_graph_executor_maps_a_planned_barrier_to_synchronization2) {
     aurora::detail::GraphImage image;
     image.image = fake_image;
     image.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    image.layer_count = 4;
 
     aurora::detail::PlannedBarrier planned;
     planned.image_index = 0;
@@ -478,7 +479,24 @@ AURORA_TEST(frame_graph_executor_maps_a_planned_barrier_to_synchronization2) {
     CHECK_EQ(barrier.subresourceRange.baseMipLevel, 0U);
     CHECK_EQ(barrier.subresourceRange.levelCount, 1U);
     CHECK_EQ(barrier.subresourceRange.baseArrayLayer, 0U);
-    CHECK_EQ(barrier.subresourceRange.layerCount, 1U);
+    CHECK_EQ(barrier.subresourceRange.layerCount, 4U);
+}
+
+AURORA_TEST(frame_graph_executor_barriers_cover_the_image_layer_count) {
+    aurora::detail::GraphImage image;
+    image.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+
+    aurora::detail::PlannedBarrier planned;
+    planned.image_index = 0;
+    planned.old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    planned.new_layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+
+    const VkImageMemoryBarrier2 single = aurora::detail::to_vulkan_barrier(planned, image);
+    CHECK_EQ(single.subresourceRange.layerCount, 1U);
+
+    image.layer_count = 8;
+    const VkImageMemoryBarrier2 array = aurora::detail::to_vulkan_barrier(planned, image);
+    CHECK_EQ(array.subresourceRange.layerCount, 8U);
 }
 
 AURORA_TEST(frame_plan_runs_a_reader_after_every_writer_of_its_image) {

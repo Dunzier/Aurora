@@ -10,14 +10,31 @@
 #include <vector>
 
 #include "asset/loader.hpp"
+#include "cascade.hpp"
+#include "frame_graph.hpp"
 
 namespace aurora::detail {
+
+// The shadow map owned by the frame graph's resource pool. The renderer
+// records the depth-only shadow pass into `layer_views` and samples `view`
+// through the comparison `sampler`.
+struct ShadowMap {
+    static constexpr std::uint32_t kSize = GraphResourcePool::kShadowMapSize;
+    static constexpr std::uint32_t kLayerCount = GraphResourcePool::kShadowLayerCount;
+
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageView view = VK_NULL_HANDLE;
+    std::array<VkImageView, kLayerCount> layer_views{};
+    VkSampler sampler = VK_NULL_HANDLE;
+};
 
 // Owns the Vulkan objects for the PBR scene path: the graphics pipelines,
 // frame and per-material uniform buffers, descriptor layouts and pool, 1x1
 // default textures, and every scene's uploaded vertex/index buffers, sRGB and
 // linear texture variants, and material descriptor sets. The frame graph pool
-// owns the depth image the pipelines render against.
+// owns the depth image the pipelines render against and the shadow map the
+// shadow pass fills.
 //
 // Callers make the device idle before destroying or recreating the swapchain
 // and before releasing a scene, matching the engine's resource-ownership rule.
@@ -32,7 +49,7 @@ public:
 
     [[nodiscard]] bool create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
                               std::uint32_t queue_family, VkFormat color_format,
-                              VkFormat depth_format, std::string& error);
+                              VkFormat depth_format, const ShadowMap& shadow, std::string& error);
 
     // Releases everything. The device must be idle. Safe before create and
     // safe to call more than once.
@@ -49,6 +66,22 @@ public:
 
     void release_scene(std::uint64_t scene_id) noexcept;
     void release_all_scenes() noexcept;
+
+    // Fills the frame uniforms, including the cascade plan and the shadow
+    // caster selection, before the frame graph's passes run. Must be called
+    // once per scene frame.
+    [[nodiscard]] bool prepare_frame(std::uint64_t scene_id, const asset::LoadedScene& scene,
+                                     std::uint32_t frame_index, VkExtent2D extent,
+                                     std::string& error);
+
+    // Whether the prepared frame has a shadow-casting light.
+    [[nodiscard]] bool shadows_enabled(std::uint32_t frame_index) const noexcept;
+
+    // Records all four shadow-map layers. The frame's uniforms must already be
+    // prepared.
+    [[nodiscard]] bool render_shadow(VkCommandBuffer command_buffer, std::uint64_t scene_id,
+                                     const asset::LoadedScene& scene, std::uint32_t frame_index,
+                                     std::string& error);
 
     // Records the scene's draws into an already-open dynamic-rendering scope.
     // A scene without a usable active camera records nothing.
@@ -104,11 +137,18 @@ private:
         std::vector<std::string> light_warnings;
     };
 
+    struct FrameState {
+        bool shadows = false;
+        std::vector<Mat4> world;
+    };
+
     [[nodiscard]] bool create_descriptor_layouts(std::string& error);
     [[nodiscard]] bool create_command_resources(std::string& error);
     [[nodiscard]] bool create_frame_uniforms(std::string& error);
     [[nodiscard]] bool create_pipelines(std::string& error);
     void destroy_pipelines() noexcept;
+    [[nodiscard]] bool create_shadow_pipelines(std::string& error);
+    void destroy_shadow_pipelines() noexcept;
     [[nodiscard]] bool create_default_textures(std::string& error);
     [[nodiscard]] std::array<MaterialSlot, 5>
     material_slots(const asset::LoadedMaterial& material) const noexcept;
@@ -147,6 +187,11 @@ private:
 
     VkPipeline cull_pipeline_ = VK_NULL_HANDLE;
     VkPipeline no_cull_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadow_cull_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadow_no_cull_pipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout shadow_pipeline_layout_ = VK_NULL_HANDLE;
+    ShadowMap shadow_;
+    std::array<FrameState, kFramesInFlight> frame_state_{};
     VkFormat color_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
 

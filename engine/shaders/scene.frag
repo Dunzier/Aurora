@@ -5,13 +5,20 @@ struct Light {
     vec4 color;
 };
 
+// Shared by scene.vert, scene.frag, and shadow.vert; change all three together.
 layout(set = 0, binding = 0) uniform FrameUniforms {
     mat4 view;
     mat4 projection;
     vec4 camera_position;
     vec4 light_count;
     Light lights[8];
+    mat4 cascade_view_projection[4];
+    vec4 cascade_splits;
+    vec4 cascade_texel_size;
+    vec4 shadow_params;  // x = enabled, y = caster light index, z = 1 / map size
 } frame;
+
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadow_map;
 
 layout(set = 1, binding = 0) uniform MaterialUniforms {
     vec4 base_color_factor;
@@ -114,6 +121,40 @@ void main() {
     vec3 base_color = color.rgb;
     vec3 F0 = mix(vec3(0.04), base_color, metallic);
 
+    float shadow = 1.0;
+    if (frame.shadow_params.x != 0.0) {
+        float view_depth = -(frame.view * vec4(v_world_position, 1.0)).z;
+        int cascade = -1;
+        if (view_depth <= frame.cascade_splits.x) {
+            cascade = 0;
+        } else if (view_depth <= frame.cascade_splits.y) {
+            cascade = 1;
+        } else if (view_depth <= frame.cascade_splits.z) {
+            cascade = 2;
+        } else if (view_depth <= frame.cascade_splits.w) {
+            cascade = 3;
+        }
+        if (cascade >= 0) {
+            vec4 light_clip = frame.cascade_view_projection[cascade] * vec4(v_world_position, 1.0);
+            vec3 projected = light_clip.xyz / light_clip.w;
+            // The shadow pass uses the same negative viewport as the scene,
+            // so the stored map is flipped in Y.
+            vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
+            if (projected.z >= 0.0 && projected.z <= 1.0 && uv.x >= 0.0 && uv.x <= 1.0 &&
+                uv.y >= 0.0 && uv.y <= 1.0) {
+                vec2 texel = vec2(frame.shadow_params.z);
+                float sum = 0.0;
+                for (int y = -1; y <= 1; ++y) {
+                    for (int x = -1; x <= 1; ++x) {
+                        sum += texture(shadow_map, vec4(uv + vec2(x, y) * texel, float(cascade),
+                                                        projected.z));
+                    }
+                }
+                shadow = sum / 9.0;
+            }
+        }
+    }
+
     vec3 result = emissive;
     uint light_total = uint(frame.light_count.x);
     for (uint index = 0u; index < light_total; ++index) {
@@ -138,7 +179,11 @@ void main() {
 
         vec3 diffuse = (vec3(1.0) - fresnel) * (1.0 - metallic) * base_color / kPi;
         vec3 specular = fresnel * visibility * distribution;
-        result += (diffuse + specular) * frame.lights[index].color.rgb * NdotL;
+        vec3 radiance = (diffuse + specular) * frame.lights[index].color.rgb * NdotL;
+        if (frame.shadow_params.x != 0.0 && int(index) == int(frame.shadow_params.y)) {
+            radiance *= shadow;
+        }
+        result += radiance;
     }
     out_color = vec4(result, 1.0);
 }

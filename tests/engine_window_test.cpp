@@ -209,6 +209,8 @@ AURORA_TEST(engine_can_initialize_again_after_shutdown) {
         return;
     }
 
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb";
     const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
     for (int cycle = 0; cycle < 2; ++cycle) {
         const aurora::EngineStatus status = engine->initialize(desc, error);
@@ -220,6 +222,14 @@ AURORA_TEST(engine_can_initialize_again_after_shutdown) {
         }
         CHECK(!engine->device().name.empty());
         CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+        // Render a shadow-casting scene so the recreated depth/shadow images
+        // and frame descriptor set are exercised, not just the clear path.
+        aurora::SceneHandle scene;
+        CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+        CHECK(scene);
+        for (int frame = 0; frame < kFramesPerSize; ++frame) {
+            CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+        }
         engine->shutdown();
     }
 

@@ -112,6 +112,8 @@ AURORA_TEST(cascade_fits_the_slice_inside_the_light_clip) {
         slice, Vec3{0.0F, -1.0F, 0.0F}, Vec3{0.0F, 0.0F, -3.5F}, 10.0F, 2048);
     CHECK(fit.radius > 0.0F);
     CHECK(fit.texel_size > 0.0F);
+    // World units per texel, with one texel of padding on each side.
+    CHECK_NEAR(fit.texel_size, 2.0F * fit.radius / (2048.0F - 2.0F), 1e-6);
     CHECK(fit.center.z < -2.0F && fit.center.z > -5.0F);
     CHECK_NEAR(fit.center.x, 0.0, 1e-4);
     CHECK_NEAR(fit.center.y, 0.0, 1e-4);

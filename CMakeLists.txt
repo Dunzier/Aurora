@@ -89,7 +89,10 @@ endfunction()
 
 aurora_embed_shader(engine/shaders/scene.vert vert kSceneVertexShader SCENE_VERTEX_HEADER)
 aurora_embed_shader(engine/shaders/scene.frag frag kSceneFragmentShader SCENE_FRAGMENT_HEADER)
-add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT_HEADER})
+aurora_embed_shader(engine/shaders/shadow.vert vert kShadowVertexShader SHADOW_VERTEX_HEADER)
+aurora_embed_shader(engine/shaders/shadow.frag frag kShadowFragmentShader SHADOW_FRAGMENT_HEADER)
+add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT_HEADER}
+    ${SHADOW_VERTEX_HEADER} ${SHADOW_FRAGMENT_HEADER})
 
 # The asset importer is an internal library so the headless tests can drive the
 # parsers and decoders directly with fixture bytes. It contains no Vulkan and

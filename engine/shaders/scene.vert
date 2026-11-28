@@ -12,12 +12,17 @@ struct Light {
     vec4 color;
 };
 
+// Shared by scene.vert, scene.frag, and shadow.vert; change all three together.
 layout(set = 0, binding = 0) uniform FrameUniforms {
     mat4 view;
     mat4 projection;
     vec4 camera_position;
     vec4 light_count;
     Light lights[8];
+    mat4 cascade_view_projection[4];
+    vec4 cascade_splits;
+    vec4 cascade_texel_size;
+    vec4 shadow_params;
 } frame;
 
 layout(push_constant) uniform PushConstants {

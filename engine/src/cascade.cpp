@@ -141,6 +141,7 @@ CascadePlan plan_cascaded_shadow_map(const CascadeCamera& camera, const Vec3& li
         const CascadeFit fit =
             fit_cascade(corners, light_direction, scene_center, scene_radius, shadow_map_size);
         plan.cascades[index].split = slice_far;
+        plan.cascades[index].texel_size = fit.texel_size;
         plan.cascades[index].view_projection = fit.view_projection;
         slice_near = slice_far;
     }

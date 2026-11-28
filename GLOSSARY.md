@@ -1,0 +1,40 @@
+# Aurora
+
+Aurora is a modern real-time rendering engine built in this repository as an open-source, MIT-licensed product.
+
+## Language
+
+**Aurora**:
+The real-time rendering engine this repository builds, shipped as a C++ library.
+
+**Scene**:
+The retained hierarchy of nodes owned by Aurora and rendered by it. Users build and mutate scenes through the public API.
+_Avoid_: World, level
+
+**Node**:
+An element of a Scene with a parent, a local transform, and zero or more components.
+_Avoid_: Entity, object
+
+**Component**:
+Typed data attached to a Node: a mesh, a material binding, a light, or a camera.
+_Avoid_: Behavior, system
+
+**Handle**:
+An opaque, user-facing reference to an engine-owned object such as a node, mesh, material, or texture.
+_Avoid_: Pointer, ID
+
+**Frame graph**:
+The per-frame declaration of passes and the resources they read and write. Aurora derives execution order and barriers from it.
+_Avoid_: Render graph, pipeline
+
+**Pass**:
+A unit of work declared to the frame graph that reads and writes resources.
+_Avoid_: Stage, job
+
+**Transient resource**:
+A resource whose lifetime is limited to one frame.
+_Avoid_: Temporary buffer
+
+**Viewer**:
+The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
+_Avoid_: Demo app, editor

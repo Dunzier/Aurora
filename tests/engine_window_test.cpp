@@ -71,3 +71,148 @@ AURORA_TEST(engine_initializes_renders_resizes_and_shuts_down_on_a_win32_window)
     engine->shutdown();
     window->close();
 }
+
+AURORA_TEST(engine_skips_frames_while_the_window_is_minimized) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora minimize test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+    CHECK(engine->resize({0, 0}, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+    CHECK(engine->resize(desc.size, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_survives_a_minimized_surface_without_a_resize_notification) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora minimized surface test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+    // Minimize the window without telling the engine; the surface itself has
+    // no drawable area, so frames are skipped until the window is restored.
+    const HWND hwnd = reinterpret_cast<HWND>(window->native_handle().value);
+    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    ShowWindow(hwnd, SW_HIDE);
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_can_initialize_again_after_shutdown) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora restart test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        const aurora::EngineStatus status = engine->initialize(desc, error);
+        CHECK(status == aurora::EngineStatus::Ok);
+        if (status != aurora::EngineStatus::Ok) {
+            engine->shutdown();
+            window->close();
+            return;
+        }
+        CHECK(!engine->device().name.empty());
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+        engine->shutdown();
+    }
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_survives_repeated_open_resize_close_cycles) {
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        std::string error;
+        const auto window = aurora::Window::create(
+            {.title = "Aurora cycle test", .size = {320, 240}, .visible = false}, error);
+        CHECK(window != nullptr);
+        if (window == nullptr) {
+            return;
+        }
+
+        const auto engine = aurora::Engine::create(error);
+        CHECK(engine != nullptr);
+        if (engine == nullptr) {
+            window->close();
+            return;
+        }
+
+        const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+        const aurora::EngineStatus status = engine->initialize(desc, error);
+        CHECK(status == aurora::EngineStatus::Ok);
+        if (status != aurora::EngineStatus::Ok) {
+            engine->shutdown();
+            window->close();
+            return;
+        }
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+        const aurora::WindowSize resized =
+            aurora::test::resize_win32_window(*window, 400 + cycle * 50, 300 + cycle * 50);
+        CHECK(resized.width > 0 && resized.height > 0);
+        CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+        CHECK(engine->resize({0, 0}, error) == aurora::EngineStatus::Ok);
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+        CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
+        CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+
+        engine->shutdown();
+        engine->shutdown();
+        window->close();
+    }
+}

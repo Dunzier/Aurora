@@ -229,9 +229,9 @@ void Win32Window::report_size(WindowSize size) {
         return;
     }
     size_ = size;
-    // A minimized window reports an empty client area; keep the size current
-    // but do not present it to the host as a resize to zero.
-    if (size.width > 0 && size.height > 0 && resize_callback_) {
+    // A minimized window reports an empty client area; hosts receive it as a
+    // zero resize so they can pause rendering until the window is restored.
+    if (resize_callback_) {
         resize_callback_(size_);
     }
 }

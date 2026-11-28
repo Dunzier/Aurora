@@ -84,6 +84,19 @@ bool surface_supports_swapchain(VkPhysicalDevice physical_device, VkSurfaceKHR s
     return format_count > 0 && present_mode_count > 0;
 }
 
+bool surface_has_drawable_area(VkPhysicalDevice physical_device, VkSurfaceKHR surface,
+                               WindowSize fallback_size) {
+    VkSurfaceCapabilitiesKHR capabilities{};
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &capabilities) !=
+        VK_SUCCESS) {
+        return true;
+    }
+    if (capabilities.currentExtent.width == std::numeric_limits<std::uint32_t>::max()) {
+        return !is_minimized(fallback_size);
+    }
+    return capabilities.currentExtent.width > 0 && capabilities.currentExtent.height > 0;
+}
+
 bool Swapchain::create(VkPhysicalDevice physical_device, VkDevice device, VkSurfaceKHR surface,
                        WindowSize window_size, std::string& error) {
     VkSurfaceCapabilitiesKHR capabilities{};

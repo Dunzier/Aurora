@@ -29,6 +29,12 @@ struct WindowSize {
     friend bool operator==(const WindowSize&, const WindowSize&) = default;
 };
 
+// True when the window has no drawable client area; the platform backends
+// report this as a zero size while the window is minimized.
+[[nodiscard]] constexpr bool is_minimized(WindowSize size) noexcept {
+    return size.width <= 0 || size.height <= 0;
+}
+
 struct WindowDesc {
     std::string title;
     WindowSize size;
@@ -64,7 +70,8 @@ public:
     // Changes the window title. Ignored once the window is closed.
     virtual void set_title(std::string title) = 0;
 
-    // Registers the function invoked when the client area changes size.
+    // Registers the function invoked when the client area changes size,
+    // including a zero size while the window is minimized.
     virtual void set_resize_callback(ResizeCallback callback) = 0;
 
     // Destroys the native window. Safe to call more than once.

@@ -277,6 +277,25 @@ AURORA_TEST(viewer_forwards_resizes_to_the_engine_and_logs_them) {
     CHECK(trace.resize_callback_registered);
 }
 
+AURORA_TEST(viewer_pauses_rendering_while_the_window_is_minimized) {
+    RunTrace trace;
+    trace.pump_results = {true, true, false};
+    trace.window_resizes = {{0, 0}, {320, 200}};
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = aurora::viewer::run(make_window_factory(trace),
+                                              make_engine_factory(trace), kWindowTitle, logger);
+
+    CHECK_EQ(exit_code, 0);
+    CHECK_EQ(trace.resize_calls, 2);
+    CHECK(trace.engine_resizes == (std::vector<aurora::WindowSize>{{0, 0}, {320, 200}}));
+    CHECK_EQ(trace.render_calls, 1);
+    CHECK_EQ(trace.shutdown_calls, 1);
+    CHECK(output.str().find("window resized to 0x0") != std::string::npos);
+}
+
 AURORA_TEST(viewer_logs_a_resize_failure_and_keeps_running) {
     RunTrace trace;
     trace.pump_results = {true, false};

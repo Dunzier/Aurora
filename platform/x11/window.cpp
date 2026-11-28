@@ -232,9 +232,9 @@ void X11Window::report_size(WindowSize size) {
         return;
     }
     size_ = size;
-    // Keep a zero size current but do not present it to the host as a resize;
-    // the Win32 backend treats a minimized window the same way.
-    if (size.width > 0 && size.height > 0 && resize_callback_) {
+    // A zero size means the window has no drawable area; report it like any
+    // other resize so hosts can pause until the window is restored.
+    if (resize_callback_) {
         resize_callback_(size_);
     }
 }

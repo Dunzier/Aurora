@@ -1,10 +1,18 @@
 #include "app.hpp"
 
+#include <chrono>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace aurora::viewer {
 namespace {
+
+using namespace std::chrono_literals;
+
+// A minimized window has no image to present, so FIFO no longer paces the
+// loop; sleep instead of spinning until the window is restored.
+constexpr auto kMinimizedFrameInterval = 16ms;
 
 std::string window_resize_message(WindowSize size) {
     return "window resized to " + std::to_string(size.width) + 'x' + std::to_string(size.height);
@@ -43,7 +51,9 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
     logger.info("Vulkan device: " + device.name + " (" + std::string(to_string(device.type)) + ')');
     window->set_title(std::string(window_title) + " - " + device.name);
 
-    window->set_resize_callback([&logger, &engine](WindowSize size) {
+    bool minimized = false;
+    window->set_resize_callback([&logger, &engine, &minimized](WindowSize size) {
+        minimized = is_minimized(size);
         logger.info(window_resize_message(size));
         std::string resize_error;
         if (engine->resize(size, resize_error) != EngineStatus::Ok) {
@@ -52,6 +62,11 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
     });
 
     while (window->pump_events()) {
+        if (minimized) {
+            std::this_thread::sleep_for(kMinimizedFrameInterval);
+            continue;
+        }
+
         std::string frame_error;
         if (engine->render_frame(frame_error) != EngineStatus::Ok) {
             logger.error("failed to render a frame: " + frame_error);

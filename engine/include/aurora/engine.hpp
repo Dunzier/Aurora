@@ -77,11 +77,14 @@ public:
 
     // Renders one frame: acquires a swapchain image, clears it, and presents
     // it. FIFO presentation paces the loop. Out-of-date and suboptimal results
-    // are handled by recreating the swapchain.
+    // are handled by recreating the swapchain. While the window is minimized
+    // this does nothing and returns Ok.
     [[nodiscard]] virtual EngineStatus render_frame(std::string& error) = 0;
 
-    // Tells the engine that the window's client area changed size. The
-    // swapchain is recreated before the next frame.
+    // Tells the engine that the window's client area changed size. A zero size
+    // means the window is minimized: the engine pauses rendering until a
+    // non-zero size arrives, then recreates the swapchain before the next
+    // frame.
     [[nodiscard]] virtual EngineStatus resize(WindowSize size, std::string& error) = 0;
 
     // Releases every Vulkan object. Safe before initialize and safe to call

@@ -335,6 +335,7 @@ private:
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
     [[nodiscard]] bool recreate_swapchain(std::string& error);
+    [[nodiscard]] std::optional<EngineStatus> recreate_swapchain_for_frame(std::string& error);
     [[nodiscard]] bool record_clear_command(std::uint32_t image_index, std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
@@ -355,6 +356,7 @@ private:
     Swapchain swapchain_;
     WindowSize window_size_{};
     std::optional<WindowSize> pending_resize_;
+    bool minimized_ = false;
     DeviceInfo device_info_{};
 };
 
@@ -475,6 +477,7 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     device_info_.type = device_type_from(candidate.properties.deviceType);
     device_info_.vendor_id = candidate.properties.vendorID;
     device_info_.device_id = candidate.properties.deviceID;
+    minimized_ = false;
     initialized_ = true;
     return EngineStatus::Ok;
 #endif
@@ -497,6 +500,16 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
     }
     swapchain_.destroy(device_);
     return swapchain_.create(physical_device_, device_, surface_, window_size_, error);
+}
+
+std::optional<EngineStatus> VulkanEngine::recreate_swapchain_for_frame(std::string& error) {
+    if (!surface_has_drawable_area(physical_device_, surface_, window_size_)) {
+        return EngineStatus::Ok;
+    }
+    if (!recreate_swapchain(error)) {
+        return EngineStatus::VulkanError;
+    }
+    return std::nullopt;
 }
 
 bool VulkanEngine::record_clear_command(std::uint32_t image_index, std::string& error) {
@@ -583,13 +596,17 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
     }
+    if (minimized_) {
+        return EngineStatus::Ok;
+    }
 
     if (pending_resize_.has_value()) {
         window_size_ = *pending_resize_;
-        pending_resize_.reset();
-        if (!recreate_swapchain(error)) {
-            return EngineStatus::VulkanError;
+        if (const std::optional<EngineStatus> status = recreate_swapchain_for_frame(error)) {
+            // Without a drawable area the resize stays pending for a later frame.
+            return *status;
         }
+        pending_resize_.reset();
     }
 
     VkFence fence = in_flight_fences_[current_frame_];
@@ -604,9 +621,10 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
                                    image_available_[current_frame_], VK_NULL_HANDLE, &image_index);
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
         // The surface changed underneath the swapchain; rebuild it and let the
-        // caller try again next frame.
-        if (!recreate_swapchain(error)) {
-            return EngineStatus::VulkanError;
+        // caller try again next frame. Without a drawable area there is nothing
+        // to rebuild until the window is restored.
+        if (const std::optional<EngineStatus> status = recreate_swapchain_for_frame(error)) {
+            return *status;
         }
         return EngineStatus::Ok;
     }
@@ -667,8 +685,8 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         return EngineStatus::VulkanError;
     }
     if (acquire_suboptimal || present_needs_recreate) {
-        if (!recreate_swapchain(error)) {
-            return EngineStatus::VulkanError;
+        if (const std::optional<EngineStatus> status = recreate_swapchain_for_frame(error)) {
+            return *status;
         }
     }
     return EngineStatus::Ok;
@@ -680,10 +698,12 @@ EngineStatus VulkanEngine::resize(WindowSize size, std::string& error) {
         error = "resize requires initialize";
         return EngineStatus::NotInitialized;
     }
-    if (size.width <= 0 || size.height <= 0) {
-        error = "window size must be positive";
-        return EngineStatus::InvalidArgument;
+    if (is_minimized(size)) {
+        minimized_ = true;
+        pending_resize_.reset();
+        return EngineStatus::Ok;
     }
+    minimized_ = false;
     pending_resize_ = size;
     return EngineStatus::Ok;
 }
@@ -718,6 +738,7 @@ void VulkanEngine::shutdown() noexcept {
     physical_device_ = VK_NULL_HANDLE;
     current_frame_ = 0;
     pending_resize_.reset();
+    minimized_ = false;
     window_size_ = {};
     if (surface_ != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(instance_, surface_, nullptr);

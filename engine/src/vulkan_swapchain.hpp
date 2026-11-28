@@ -14,6 +14,12 @@ namespace aurora::detail {
 [[nodiscard]] bool surface_supports_swapchain(VkPhysicalDevice physical_device,
                                               VkSurfaceKHR surface);
 
+// True when the surface has a drawable extent. `fallback_size` is used when
+// the surface leaves the extent to the application. Returns true when the
+// capability query fails, so a recreation attempt can report the precise error.
+[[nodiscard]] bool surface_has_drawable_area(VkPhysicalDevice physical_device, VkSurfaceKHR surface,
+                                             WindowSize fallback_size);
+
 // Owns a swapchain and its image views. Callers must make the device idle
 // before creating, destroying, or recreating it. Command buffers are the
 // engine's per-frame resources, not the swapchain's.

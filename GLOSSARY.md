@@ -43,10 +43,14 @@ _Avoid_: Adapter, card
 The set of images Aurora acquires, renders into, and presents in rotation. FIFO presentation paces the frame loop to the display.
 _Avoid_: Back buffer, framebuffer
 
+**Minimized**:
+A window state with no drawable client area. The Window reports a zero size, and the engine pauses rendering until a non-zero size arrives.
+_Avoid_: Iconic, hidden
+
 **Viewer**:
 The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
 _Avoid_: Demo app, editor
 
 **Window**:
-An operating-system window owned by the host application. The window helper creates it, pumps its events, reports resizes, and exposes its native handle; the engine renders into it but never creates it.
+An operating-system window owned by the host application. The window helper creates it, pumps its events, reports resizes (including a zero size while minimized), and exposes its native handle; the engine renders into it but never creates it.
 _Avoid_: Surface (the Vulkan presentation object), canvas

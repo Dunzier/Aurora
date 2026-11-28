@@ -47,6 +47,34 @@ AURORA_TEST(win32_window_creates_reports_resize_and_closes) {
     window->close();
 }
 
+AURORA_TEST(win32_window_reports_minimize_and_restore_sizes) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora minimize test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    std::vector<aurora::WindowSize> resizes;
+    window->set_resize_callback([&resizes](aurora::WindowSize size) { resizes.push_back(size); });
+
+    const HWND hwnd = reinterpret_cast<HWND>(window->native_handle().value);
+    SendMessageW(hwnd, WM_SIZE, SIZE_MINIMIZED, 0);
+    CHECK(!resizes.empty());
+    if (!resizes.empty()) {
+        CHECK(resizes.back() == (aurora::WindowSize{0, 0}));
+    }
+
+    SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(320, 240));
+    CHECK(!resizes.empty());
+    if (!resizes.empty()) {
+        CHECK(resizes.back() == (aurora::WindowSize{320, 240}));
+    }
+
+    window->close();
+}
+
 AURORA_TEST(win32_window_sets_its_title) {
     std::string error;
     const auto window = aurora::Window::create(

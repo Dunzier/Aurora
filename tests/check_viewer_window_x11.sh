@@ -70,6 +70,11 @@ if [ "$status" -ne 0 ]; then
     excerpt
     exit 1
 fi
+if grep -qE "Validation Error|VUID-" "$stderr_path"; then
+    echo "Viewer produced validation errors:" >&2
+    excerpt
+    exit 1
+fi
 
 geometry=$(cat "$geometry_path")
 if ! grep -qF "Aurora $expected_version" "$stdout_path"; then

@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -15,9 +16,64 @@ public class AuroraWindowProbe {
     public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 }
 public struct RECT { public int Left, Top, Right, Bottom; }
 "@
+
+# The engine clears to linear (0.05, 0.07, 0.13); through the SRGB swapchain
+# that presents as approximately RGB(63, 75, 101).
+function Assert-Cleared([IntPtr]$Window) {
+    $expectedRed = 63
+    $expectedGreen = 75
+    $expectedBlue = 101
+    $tolerance = 6
+
+    $windowRect = New-Object RECT
+    if (-not [AuroraWindowProbe]::GetWindowRect($Window, [ref]$windowRect)) {
+        throw "GetWindowRect failed"
+    }
+    $width = $windowRect.Right - $windowRect.Left
+    $height = $windowRect.Bottom - $windowRect.Top
+    if ($width -le 0 -or $height -le 0) { throw "The window has no size" }
+
+    $bitmap = New-Object System.Drawing.Bitmap($width, $height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $dc = $graphics.GetHdc()
+        try {
+            if (-not [AuroraWindowProbe]::PrintWindow($Window, $dc, 2)) {
+                throw "PrintWindow failed"
+            }
+        }
+        finally { $graphics.ReleaseHdc($dc) }
+    }
+    finally { $graphics.Dispose() }
+
+    try {
+        # Sample across the drawable area; the heights avoid the title bar and
+        # the widths stay inside the window borders. A clear that did not fill
+        # the resized surface would show a non-clear pixel here.
+        $samples = @(@(0.25, 0.5), @(0.5, 0.35), @(0.5, 0.5), @(0.75, 0.5), @(0.5, 0.8))
+        foreach ($sample in $samples) {
+            $x = [int]($width * $sample[0])
+            $y = [int]($height * $sample[1])
+            $pixel = $bitmap.GetPixel($x, $y)
+            if ([Math]::Abs($pixel.R - $expectedRed) -gt $tolerance -or
+                    [Math]::Abs($pixel.G - $expectedGreen) -gt $tolerance -or
+                    [Math]::Abs($pixel.B - $expectedBlue) -gt $tolerance) {
+                throw ("Window pixel at ${x},${y} was $($pixel.R),$($pixel.G),$($pixel.B); " +
+                    "expected the clear color $expectedRed,$expectedGreen,$expectedBlue")
+            }
+        }
+    }
+    finally { $bitmap.Dispose() }
+}
 
 $Viewer = (Resolve-Path $Viewer).Path
 $driverDir = Join-Path $env:TEMP ("aurora-viewer-acceptance-" + [guid]::NewGuid().ToString("N"))
@@ -74,6 +130,7 @@ try {
     }
 
     $SWP_NOMOVE = 0x2; $SWP_NOZORDER = 0x4; $SWP_NOACTIVATE = 0x10
+    $SW_MINIMIZE = 6; $SW_RESTORE = 9
     if (-not [AuroraWindowProbe]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 900, 600,
             $SWP_NOMOVE -bor $SWP_NOZORDER -bor $SWP_NOACTIVATE)) {
         throw "SetWindowPos failed"
@@ -83,6 +140,16 @@ try {
     $rect = New-Object RECT
     if (-not [AuroraWindowProbe]::GetClientRect($hwnd, [ref]$rect)) { throw "GetClientRect failed" }
     $expectedResize = "window resized to $($rect.Right)x$($rect.Bottom)"
+    Assert-Cleared $hwnd
+
+    # Minimize and restore; the Viewer pauses while minimized and recreates
+    # the swapchain after the restore. ShowWindow's return value reports the
+    # previous visibility, so only the follow-up state is asserted.
+    [AuroraWindowProbe]::ShowWindow($hwnd, $SW_MINIMIZE) | Out-Null
+    Start-Sleep -Milliseconds 500
+    [AuroraWindowProbe]::ShowWindow($hwnd, $SW_RESTORE) | Out-Null
+    Start-Sleep -Milliseconds 500
+    Assert-Cleared $hwnd
 
     if (-not [AuroraWindowProbe]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
         throw "PostMessage(WM_CLOSE) failed"
@@ -92,12 +159,20 @@ try {
     $exitCode = (Get-Content $exitPath -Raw).Trim()
     if ($exitCode -ne "0") { throw "The Viewer exited with code $exitCode" }
 
+    $stderr = Get-Content $stderrPath -Raw -ErrorAction SilentlyContinue
+    if ($stderr -and $stderr -match "Validation Error|VUID-") {
+        throw "The Viewer produced validation errors: $stderr"
+    }
+
     $stdout = Get-Content $stdoutPath -Raw
     if ($stdout -notmatch [regex]::Escape("Aurora $ExpectedVersion")) {
         throw "The Viewer did not log 'Aurora $ExpectedVersion'"
     }
     if ($stdout -notmatch [regex]::Escape($expectedResize)) {
         throw "The Viewer did not log '$expectedResize'"
+    }
+    if ($stdout -notmatch [regex]::Escape("window resized to 0x0")) {
+        throw "The Viewer did not log the minimize resize"
     }
     $deviceMatch = [regex]::Match($stdout, 'Vulkan device: (.+?) \(')
     if (-not $deviceMatch.Success) {
@@ -108,7 +183,7 @@ try {
         throw "The window title was '$observedTitle', expected '$expectedTitle'"
     }
 
-    Write-Output "Viewer opened '$expectedTitle', resized, closed, and exited 0"
+    Write-Output "Viewer opened '$expectedTitle', resized, cleared, minimized, restored, closed, and exited 0"
 }
 catch {
     [Console]::Error.WriteLine($_.Exception.Message)

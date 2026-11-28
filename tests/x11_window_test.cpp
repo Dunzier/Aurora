@@ -40,18 +40,42 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
         return;
     }
 
+    const Window xwindow = static_cast<Window>(handle.value);
+
     char* title = nullptr;
-    CHECK(XFetchName(display, static_cast<Window>(handle.value), &title) != 0);
+    CHECK(XFetchName(display, xwindow, &title) != 0);
     CHECK_STR_EQ(title != nullptr ? title : "", "Aurora X11 title updated");
     if (title != nullptr) {
         XFree(title);
     }
 
+    // A zero-size ConfigureNotify stands in for a window with no drawable
+    // area; the backend reports it like any other resize.
+    XEvent synthetic{};
+    synthetic.type = ConfigureNotify;
+    synthetic.xconfigure.display = display;
+    synthetic.xconfigure.event = xwindow;
+    synthetic.xconfigure.window = xwindow;
+    synthetic.xconfigure.width = 0;
+    synthetic.xconfigure.height = 0;
+    CHECK(XSendEvent(display, xwindow, False, StructureNotifyMask, &synthetic) != 0);
+    XSync(display, False);
+
+    bool saw_zero = false;
+    const auto zero_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!saw_zero && std::chrono::steady_clock::now() < zero_deadline) {
+        if (!window->pump_events()) {
+            break;
+        }
+        saw_zero = !resizes.empty() && resizes.back() == (aurora::WindowSize{0, 0});
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(saw_zero);
+
     // A window manager can satisfy a resize request asynchronously, on its own
     // connection, so wait for the backend to report the requested size rather
     // than reading the server's geometry right after XSync.
     const aurora::WindowSize requested{500, 400};
-    const Window xwindow = static_cast<Window>(handle.value);
     CHECK(XResizeWindow(display, xwindow, requested.width, requested.height) != 0);
     XSync(display, False);
 

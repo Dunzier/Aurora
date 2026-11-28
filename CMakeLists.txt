@@ -109,6 +109,7 @@ target_link_libraries(aurora_asset PRIVATE aurora_project_options)
 
 add_library(aurora STATIC
     engine/src/engine.cpp
+    engine/src/frame_graph.cpp
     engine/src/log.cpp
     engine/src/scene_store.cpp
     engine/src/version.cpp
@@ -166,6 +167,7 @@ target_link_libraries(aurora-smoke PRIVATE aurora_smoke_app aurora_project_optio
 if(BUILD_TESTING)
     add_executable(aurora_tests
         tests/engine_test.cpp
+        tests/frame_graph_test.cpp
         tests/gltf_test.cpp
         tests/jpeg_test.cpp
         tests/json_test.cpp
@@ -189,7 +191,7 @@ if(BUILD_TESTING)
         AURORA_TEST_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures"
         AURORA_ASSETS_DIR="${PROJECT_SOURCE_DIR}/assets")
     target_link_libraries(aurora_tests PRIVATE aurora aurora_asset aurora_viewer_app
-        aurora_smoke_app aurora_project_options)
+        aurora_smoke_app aurora_project_options Vulkan::Vulkan)
 
     if(WIN32 AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp tests/engine_window_test.cpp)

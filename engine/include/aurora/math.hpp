@@ -323,6 +323,39 @@ struct Mat4 {
     [[nodiscard]] Vec3 transform_direction(const Vec3& direction) const noexcept {
         return ((*this) * Vec4{direction, 0.0f}).xyz();
     }
+
+    // Inverts an affine matrix (the bottom row is [0, 0, 0, 1]). A singular
+    // matrix returns identity rather than a matrix full of infinities.
+    [[nodiscard]] Mat4 inverse_affine() const noexcept {
+        const Vec3 column_0 = columns[0].xyz();
+        const Vec3 column_1 = columns[1].xyz();
+        const Vec3 column_2 = columns[2].xyz();
+        const Vec3 cross_1_2 = cross(column_1, column_2);
+        const float determinant = dot(column_0, cross_1_2);
+        if (std::abs(determinant) < 1e-12F) {
+            return {};
+        }
+        const float inverse_determinant = 1.0F / determinant;
+        // The adjugate rows are the cross products; when stored column-major
+        // their components become the inverse's columns.
+        const Vec3 row_0 = cross_1_2 * inverse_determinant;
+        const Vec3 row_1 = cross(column_2, column_0) * inverse_determinant;
+        const Vec3 row_2 = cross(column_0, column_1) * inverse_determinant;
+        const Vec3 inverse_0{row_0.x, row_1.x, row_2.x};
+        const Vec3 inverse_1{row_0.y, row_1.y, row_2.y};
+        const Vec3 inverse_2{row_0.z, row_1.z, row_2.z};
+        const Vec3 translation = columns[3].xyz();
+        const Vec3 inverse_translation{
+            -(inverse_0.x * translation.x + inverse_1.x * translation.y +
+              inverse_2.x * translation.z),
+            -(inverse_0.y * translation.x + inverse_1.y * translation.y +
+              inverse_2.y * translation.z),
+            -(inverse_0.z * translation.x + inverse_1.z * translation.y +
+              inverse_2.z * translation.z),
+        };
+        return Mat4{Vec4{inverse_0, 0.0f}, Vec4{inverse_1, 0.0f}, Vec4{inverse_2, 0.0f},
+                    Vec4{inverse_translation, 1.0f}};
+    }
 };
 
 // A rotation quaternion (x, y, z, w) with the scalar part in w.

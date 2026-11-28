@@ -12,7 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "asset/loader.hpp"
 #include "vulkan_common.hpp"
+#include "vulkan_scene.hpp"
 #include "vulkan_surface.hpp"
 #include "vulkan_swapchain.hpp"
 
@@ -314,12 +316,22 @@ public:
     EngineStatus initialize(const EngineDesc& desc, std::string& error) override;
     EngineStatus render_frame(std::string& error) override;
     EngineStatus resize(WindowSize size, std::string& error) override;
-    void shutdown() noexcept override;
     [[nodiscard]] const DeviceInfo& device() const noexcept override {
         return device_info_;
     }
 
 private:
+    [[nodiscard]] bool is_initialized() const noexcept override {
+        return initialized_;
+    }
+    [[nodiscard]] EngineStatus upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
+                                            std::string& error) override;
+    void release_scene(std::uint64_t scene_id) noexcept override;
+    [[nodiscard]] EngineStatus render_scene_data(std::uint64_t scene_id,
+                                                 const asset::LoadedScene& scene,
+                                                 std::string& error) override;
+    void shutdown_impl() noexcept override;
+
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
     [[nodiscard]] bool recreate_swapchain(std::string& error);
@@ -327,7 +339,10 @@ private:
     // when the frame may proceed, Ok when the surface has no drawable area
     // (the frame pauses), or VulkanError when recreation failed.
     [[nodiscard]] std::optional<EngineStatus> ensure_swapchain_for_frame(std::string& error);
-    [[nodiscard]] bool record_clear_command(std::uint32_t image_index, std::string& error);
+    [[nodiscard]] EngineStatus render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
+                                           std::string& error);
+    [[nodiscard]] bool record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
+                                            const asset::LoadedScene* scene, std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
 
@@ -349,6 +364,7 @@ private:
     std::optional<WindowSize> pending_resize_;
     bool minimized_ = false;
     DeviceInfo device_info_{};
+    SceneRenderer scene_renderer_;
 };
 
 EngineStatus VulkanEngine::initialize(const EngineDesc& desc, std::string& error) {
@@ -460,6 +476,10 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
         return fail_initialize();
     }
+    if (!scene_renderer_.create(physical_device_, device_, queue_, queue_family_,
+                                swapchain_.format(), swapchain_.extent(), error)) {
+        return fail_initialize();
+    }
 
     device_info_.name = candidate.properties.deviceName;
     device_info_.type = device_type_from(candidate.properties.deviceType);
@@ -484,7 +504,11 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
         return false;
     }
     swapchain_.destroy(device_);
-    return swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error);
+    if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
+        return false;
+    }
+    return scene_renderer_.recreate_swapchain(physical_device_, device_, swapchain_.format(),
+                                              swapchain_.extent(), error);
 }
 
 std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string& error) {
@@ -497,7 +521,8 @@ std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string
     return std::nullopt;
 }
 
-bool VulkanEngine::record_clear_command(std::uint32_t image_index, std::string& error) {
+bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
+                                        const asset::LoadedScene* scene, std::string& error) {
     constexpr float kClearRed = 0.05F;
     constexpr float kClearGreen = 0.07F;
     constexpr float kClearBlue = 0.13F;
@@ -535,6 +560,7 @@ bool VulkanEngine::record_clear_command(std::uint32_t image_index, std::string& 
     vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                          VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr,
                          1, &barrier);
+    scene_renderer_.prepare_depth(command_buffer);
 
     VkClearValue clear{};
     clear.color.float32[0] = kClearRed;
@@ -542,21 +568,36 @@ bool VulkanEngine::record_clear_command(std::uint32_t image_index, std::string& 
     clear.color.float32[2] = kClearBlue;
     clear.color.float32[3] = kClearAlpha;
 
-    VkRenderingAttachmentInfo attachment{};
-    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    attachment.imageView = swapchain_.image_views()[image_index];
-    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachment.clearValue = clear;
+    VkRenderingAttachmentInfo color_attachment{};
+    color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    color_attachment.imageView = swapchain_.image_views()[image_index];
+    color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color_attachment.clearValue = clear;
+
+    VkRenderingAttachmentInfo depth_attachment{};
+    depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth_attachment.imageView = scene_renderer_.depth_view();
+    depth_attachment.imageLayout = scene_renderer_.depth_layout();
+    depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depth_attachment.clearValue.depthStencil = {1.0F, 0};
 
     VkRenderingInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     rendering.renderArea = {{0, 0}, extent};
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &attachment;
+    rendering.pColorAttachments = &color_attachment;
+    rendering.pDepthAttachment = &depth_attachment;
     vkCmdBeginRendering(command_buffer, &rendering);
+
+    bool draw_failed = false;
+    if (scene != nullptr) {
+        draw_failed = !scene_renderer_.render(command_buffer, scene_id, *scene, current_frame_,
+                                              extent, error);
+    }
     vkCmdEndRendering(command_buffer);
 
     barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -572,7 +613,7 @@ bool VulkanEngine::record_clear_command(std::uint32_t image_index, std::string& 
         error = vk_failure("vkEndCommandBuffer", result);
         return false;
     }
-    return true;
+    return !draw_failed;
 }
 
 EngineStatus VulkanEngine::render_frame(std::string& error) {
@@ -581,6 +622,11 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
     }
+    return render_impl(0, nullptr, error);
+}
+
+EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
+                                       std::string& error) {
     if (minimized_) {
         return EngineStatus::Ok;
     }
@@ -634,7 +680,7 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         return EngineStatus::VulkanError;
     }
 
-    if (!record_clear_command(image_index, error)) {
+    if (!record_frame_command(image_index, scene_id, scene, error)) {
         return EngineStatus::VulkanError;
     }
     const VkCommandBuffer command_buffer = command_buffers_[current_frame_];
@@ -686,6 +732,31 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
     return EngineStatus::Ok;
 }
 
+EngineStatus VulkanEngine::render_scene_data(std::uint64_t scene_id,
+                                             const asset::LoadedScene& scene, std::string& error) {
+    return render_impl(scene_id, &scene, error);
+}
+
+EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
+                                        std::string& error) {
+    // Uploads create and, if a scene ID were ever reused, replace GPU objects;
+    // make sure no in-flight frame still references them.
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+    }
+    if (!scene_renderer_.upload_scene(scene, scene_id, error)) {
+        return EngineStatus::VulkanError;
+    }
+    return EngineStatus::Ok;
+}
+
+void VulkanEngine::release_scene(std::uint64_t scene_id) noexcept {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+    }
+    scene_renderer_.release_scene(scene_id);
+}
+
 EngineStatus VulkanEngine::resize(WindowSize size, std::string& error) {
     error.clear();
     if (!initialized_) {
@@ -708,9 +779,12 @@ EngineStatus VulkanEngine::resize(WindowSize size, std::string& error) {
     return EngineStatus::Ok;
 }
 
-void VulkanEngine::shutdown() noexcept {
+void VulkanEngine::shutdown_impl() noexcept {
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
+    }
+    scene_renderer_.destroy(device_);
+    if (device_ != VK_NULL_HANDLE) {
         swapchain_.destroy(device_);
         for (std::size_t index = 0; index < kFramesInFlight; ++index) {
             if (image_available_[index] != VK_NULL_HANDLE) {

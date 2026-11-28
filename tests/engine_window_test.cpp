@@ -1,6 +1,7 @@
 #include <aurora/engine.hpp>
 #include <aurora/window.hpp>
 
+#include <filesystem>
 #include <string>
 
 #include "harness.hpp"
@@ -105,6 +106,54 @@ AURORA_TEST(engine_skips_frames_while_the_window_is_minimized) {
     CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
 
     engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora scene test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb";
+    aurora::SceneHandle scene;
+    error.clear();
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(error.empty());
+    CHECK(scene);
+    CHECK_EQ(engine->meshes(scene).size(), std::size_t{1});
+    CHECK(engine->active_camera(scene));
+
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 500, 400);
+    CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    error.clear();
+    CHECK(engine->render_scene(aurora::SceneHandle{}, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    engine->shutdown();
+    CHECK(engine->meshes(scene).empty());
     window->close();
 }
 

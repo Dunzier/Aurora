@@ -2,6 +2,7 @@
 #include <aurora/window.hpp>
 
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -49,6 +50,61 @@ AURORA_TEST(engine_initializes_and_renders_on_an_x11_window) {
     }
 
     engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
+    std::string error;
+    const auto window =
+        aurora::Window::create({.title = "Aurora X11 scene test", .size = {320, 240}}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb";
+    aurora::SceneHandle scene;
+    error.clear();
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(error.empty());
+    CHECK(scene);
+    CHECK(engine->active_camera(scene));
+    CHECK_EQ(engine->meshes(scene).size(), std::size_t{1});
+
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    Display* display = XOpenDisplay(nullptr);
+    CHECK(display != nullptr);
+    if (display != nullptr) {
+        const auto xwindow = static_cast<::Window>(window->native_handle().value);
+        CHECK(resize_x11_window(display, xwindow, 500, 400));
+        CHECK(engine->resize({500, 400}, error) == aurora::EngineStatus::Ok);
+        for (int frame = 0; frame < kFramesPerSize; ++frame) {
+            CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+        }
+        XCloseDisplay(display);
+    }
+
+    error.clear();
+    CHECK(engine->render_scene(aurora::SceneHandle{}, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    engine->shutdown();
+    CHECK(engine->meshes(scene).empty());
     window->close();
 }
 

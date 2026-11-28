@@ -106,3 +106,22 @@ AURORA_TEST(mat4_rotations_compose_in_order) {
     CHECK_VEC3_NEAR((rotation_x * rotation_z).transform_point(aurora::Vec3{1.0f, 0.0f, 0.0f}),
                     (aurora::Vec3{0.0f, 0.0f, 1.0f}), aurora::test::k_math_tolerance);
 }
+
+AURORA_TEST(mat4_inverse_affine_round_trips_translation_rotation_and_scale) {
+    const aurora::Mat4 matrix = aurora::Mat4::translation(aurora::Vec3{3.0f, -2.0f, 5.0f}) *
+                                aurora::Mat4::rotation_y(0.7f) * aurora::Mat4::rotation_x(-0.4f) *
+                                aurora::Mat4::scale(aurora::Vec3{2.0f, 3.0f, 4.0f});
+    const aurora::Mat4 identity;
+
+    CHECK_MAT4_NEAR(matrix * matrix.inverse_affine(), identity, 1e-5f);
+    CHECK_MAT4_NEAR(matrix.inverse_affine() * matrix, identity, 1e-5f);
+
+    const aurora::Vec3 point{1.5f, -0.5f, 2.0f};
+    const aurora::Vec3 transformed = matrix.transform_point(point);
+    CHECK_VEC3_NEAR(matrix.inverse_affine().transform_point(transformed), point, 1e-5f);
+}
+
+AURORA_TEST(mat4_inverse_affine_returns_identity_for_a_singular_matrix) {
+    const aurora::Mat4 singular = aurora::Mat4::scale(aurora::Vec3{0.0f, 1.0f, 1.0f});
+    CHECK_MAT4_NEAR(singular.inverse_affine(), aurora::Mat4{}, 1e-6f);
+}

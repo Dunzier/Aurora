@@ -1,0 +1,14 @@
+# Build output
+/build/
+/out/
+CMakeUserPresets.json
+
+# IDE and editor state
+/.vs/
+/.vscode/
+*.user
+*.suo
+
+# OS clutter
+.DS_Store
+Thumbs.db

@@ -37,7 +37,8 @@ viewer/                  reference application
 platform/win32/          Win32 window and input backend
 platform/x11/            X11 window and input backend
 tests/                   unit tests and the test harness
-cmake/                   presets, modules, and helper scripts
+CMakePresets.json        configure, build, and test presets
+cmake/                   CMake modules and helper scripts
 docs/                    ADRs, roadmap, milestone briefs
 ```
 

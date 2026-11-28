@@ -104,22 +104,15 @@ int channel(unsigned long pixel, unsigned long mask) {
     return static_cast<int>(((pixel & mask) >> shift) * 255UL / range);
 }
 
-bool channel_near(int actual, int expected) {
-    constexpr int kTolerance = 6;
-    const int difference = actual > expected ? actual - expected : expected - actual;
-    return difference <= kTolerance;
+// The acceptance scene is the generated solid-colour fixture: an unlit quad
+// with linear base colour (1, 0, 0). Both an SRGB and a linear swapchain
+// present that as RGB(255, 0, 0).
+bool is_solid_scene_colour(int red, int green, int blue) {
+    constexpr int kTolerance = 8;
+    return red >= 255 - kTolerance && green <= kTolerance && blue <= kTolerance;
 }
 
-// The engine clears to linear (0.05, 0.07, 0.13). An SRGB swapchain presents
-// that as approximately RGB(63, 75, 101); a surface without an SRGB format
-// shows the raw values. Accept either encoding.
-bool is_clear_colour(int red, int green, int blue) {
-    const bool srgb = channel_near(red, 63) && channel_near(green, 75) && channel_near(blue, 101);
-    const bool linear = channel_near(red, 13) && channel_near(green, 18) && channel_near(blue, 33);
-    return srgb || linear;
-}
-
-bool window_shows_clear_colour(Display* display, ::Window window, int& red, int& green, int& blue) {
+bool window_shows_solid_scene(Display* display, ::Window window, int& red, int& green, int& blue) {
     XWindowAttributes attributes{};
     if (XGetWindowAttributes(display, window, &attributes) == 0 || attributes.width <= 0 ||
         attributes.height <= 0) {
@@ -131,35 +124,38 @@ bool window_shows_clear_colour(Display* display, ::Window window, int& red, int&
         return false;
     }
 
-    // Sample across the drawable area; a window that was never presented or
-    // shows a stale frame fails here.
-    const int xs[] = {attributes.width / 4, attributes.width / 2, 3 * attributes.width / 4};
-    const int ys[] = {attributes.height / 2, attributes.height / 2, attributes.height / 2};
-    bool cleared = true;
-    for (int index = 0; index < 3 && cleared; ++index) {
+    // Sample the centre and a small cross around it.
+    const int xs[] = {attributes.width / 2, attributes.width / 2 - attributes.width / 25,
+                      attributes.width / 2 + attributes.width / 25, attributes.width / 2,
+                      attributes.width / 2};
+    const int ys[] = {attributes.height / 2, attributes.height / 2, attributes.height / 2,
+                      attributes.height / 2 - attributes.height / 25,
+                      attributes.height / 2 + attributes.height / 25};
+    bool shows_scene = true;
+    for (int index = 0; index < 5 && shows_scene; ++index) {
         const unsigned long pixel = XGetPixel(image, xs[index], ys[index]);
         red = channel(pixel, image->red_mask);
         green = channel(pixel, image->green_mask);
         blue = channel(pixel, image->blue_mask);
-        cleared = is_clear_colour(red, green, blue);
+        shows_scene = is_solid_scene_colour(red, green, blue);
     }
     XDestroyImage(image);
-    return cleared;
+    return shows_scene;
 }
 
-bool wait_for_clear(Display* display, ::Window window) {
+bool wait_for_solid_scene(Display* display, ::Window window) {
     int red = 0;
     int green = 0;
     int blue = 0;
     const auto deadline = std::chrono::steady_clock::now() + kResizeTimeout;
     while (std::chrono::steady_clock::now() < deadline) {
-        if (window_shows_clear_colour(display, window, red, green, blue)) {
+        if (window_shows_solid_scene(display, window, red, green, blue)) {
             return true;
         }
         std::this_thread::sleep_for(kResizePollInterval);
     }
-    std::fprintf(stderr, "window did not show the clear colour (last sample %d,%d,%d)\n", red,
-                 green, blue);
+    std::fprintf(stderr, "window did not show the solid scene (last sample %d,%d,%d)\n", red, green,
+                 blue);
     return false;
 }
 
@@ -191,7 +187,7 @@ int main(int argc, char** argv) {
             // Let the Viewer apply the resize and present frames at the new
             // size before sampling and asking it to close.
             std::this_thread::sleep_for(kSettleTime);
-            const bool cleared = wait_for_clear(display, window);
+            const bool cleared = wait_for_solid_scene(display, window);
             if (cleared) {
                 std::ofstream geometry(argv[2]);
                 geometry << kResizeWidth << 'x' << kResizeHeight << '\n';

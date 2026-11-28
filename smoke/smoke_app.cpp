@@ -13,6 +13,7 @@ using namespace std::chrono_literals;
 
 constexpr int kFramesBeforeResize = 3;
 constexpr int kFramesAfterResize = 3;
+constexpr int kFramesAfterSecondLifecycle = 1;
 constexpr WindowSize kResizedSize{800, 600};
 constexpr auto kResizeTimeout = 5s;
 constexpr auto kResizePollInterval = 10ms;
@@ -25,17 +26,18 @@ std::string device_text(const DeviceInfo& device) {
     return "Vulkan device: " + device.name + " (" + std::string(to_string(device.type)) + ')';
 }
 
-bool render_frame(Window& window, Engine& engine, std::string& error) {
+bool render_scene(Window& window, Engine& engine, SceneHandle scene, std::string& error) {
     if (!window.pump_events()) {
         error = "the window closed during the smoke run";
         return false;
     }
-    return engine.render_frame(error) == EngineStatus::Ok;
+    return engine.render_scene(scene, error) == EngineStatus::Ok;
 }
 
-bool render_frames(Window& window, Engine& engine, int count, std::string& error) {
+bool render_frames(Window& window, Engine& engine, SceneHandle scene, int count,
+                   std::string& error) {
     for (int frame = 0; frame < count; ++frame) {
-        if (!render_frame(window, engine, error)) {
+        if (!render_scene(window, engine, scene, error)) {
             return false;
         }
     }
@@ -68,7 +70,8 @@ bool wait_for_resize(Window& window, WindowSize previous, WindowSize& observed,
 
 }  // namespace
 
-int run(const WindowFactory& window_factory, const EngineFactory& engine_factory, Logger& logger) {
+int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
+        std::string_view scene_path, Logger& logger) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -100,7 +103,13 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
     }
     logger.info(device_text(engine->device()));
 
-    if (!render_frames(*window, *engine, kFramesBeforeResize, error)) {
+    SceneHandle scene;
+    if (engine->load_scene(scene_path, scene, error) != EngineStatus::Ok) {
+        return fail("failed to load the scene: " + error);
+    }
+    logger.info("scene: " + std::string(scene_path));
+
+    if (!render_frames(*window, *engine, scene, kFramesBeforeResize, error)) {
         return fail("failed to render a frame: " + error);
     }
 
@@ -116,19 +125,26 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
     if (engine->resize(resized, error) != EngineStatus::Ok) {
         return fail("failed to resize the engine: " + error);
     }
-    if (!render_frames(*window, *engine, kFramesAfterResize, error)) {
+    if (!render_frames(*window, *engine, scene, kFramesAfterResize, error)) {
         return fail("failed to render a frame: " + error);
     }
 
     engine->shutdown();
 
-    // A second initialize/shutdown cycle proves shutdown leaves no Vulkan
-    // objects behind for the next run.
+    // A second initialize/load/render/shutdown cycle proves shutdown leaves no
+    // Vulkan objects or scenes behind for the next run.
     desc.size = window->size();
     if (engine->initialize(desc, error) != EngineStatus::Ok) {
         return fail("failed to initialize the engine again: " + error);
     }
     logger.info(device_text(engine->device()));
+    scene = SceneHandle{};
+    if (engine->load_scene(scene_path, scene, error) != EngineStatus::Ok) {
+        return fail("failed to load the scene again: " + error);
+    }
+    if (!render_frames(*window, *engine, scene, kFramesAfterSecondLifecycle, error)) {
+        return fail("failed to render a frame after reinitializing: " + error);
+    }
     engine->shutdown();
 
     window->close();

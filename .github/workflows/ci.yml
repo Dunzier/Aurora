@@ -65,10 +65,23 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes ninja-build libx11-dev libvulkan-dev vulkan-validationlayers
+          sudo apt-get install --yes ninja-build libx11-dev libvulkan-dev vulkan-validationlayers glslc
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+
+  gltf-assets:
+    name: glTF Validator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Khronos glTF Validator
+        run: |
+          curl -sSL -o gltf_validator.tar.xz \
+            https://github.com/KhronosGroup/glTF-Validator/releases/download/2.0.0-dev.3.10/gltf_validator-2.0.0-dev.3.10-linux64.tar.xz
+          tar -xJf gltf_validator.tar.xz
+      - name: Validate committed assets and fixtures
+        run: ./gltf_validator -r -a assets/

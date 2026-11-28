@@ -5,11 +5,13 @@
 #include <aurora/window.hpp>
 
 #include <string>
+#include <string_view>
 
 namespace {
 
 constexpr int kSmokeWindowWidth = 640;
 constexpr int kSmokeWindowHeight = 480;
+constexpr std::string_view kDefaultScene = "assets/fixtures/solid.glb";
 
 std::string window_title() {
     return "Aurora " + std::string(aurora::version_string()) + " smoke";
@@ -22,6 +24,8 @@ int main() {
     const std::string title = window_title();
     logger.info(title);
 
+    const std::string scene_path(kDefaultScene);
+
     const aurora::smoke::WindowFactory window_factory = [&title](std::string& error) {
         return aurora::Window::create(
             {.title = title, .size = {kSmokeWindowWidth, kSmokeWindowHeight}}, error);
@@ -30,5 +34,5 @@ int main() {
         return aurora::Engine::create(error);
     };
 
-    return aurora::smoke::run(window_factory, engine_factory, logger);
+    return aurora::smoke::run(window_factory, engine_factory, scene_path, logger);
 }

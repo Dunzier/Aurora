@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Viewer,
-    [Parameter(Mandatory = $true)][string]$ExpectedVersion
+    [Parameter(Mandatory = $true)][string]$ExpectedVersion,
+    [Parameter(Mandatory = $true)][string]$Scene
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,13 +27,14 @@ public class AuroraWindowProbe {
 public struct RECT { public int Left, Top, Right, Bottom; }
 "@
 
-# The engine clears to linear (0.05, 0.07, 0.13); through the SRGB swapchain
-# that presents as approximately RGB(63, 75, 101).
-function Assert-Cleared([IntPtr]$Window) {
-    $expectedRed = 63
-    $expectedGreen = 75
-    $expectedBlue = 101
-    $tolerance = 6
+# The acceptance scene is the generated solid-colour fixture: an unlit quad
+# with linear base colour (1, 0, 0). Both an SRGB and a linear swapchain present
+# that as RGB(255, 0, 0), so the centre pixel proves the scene pipeline drew.
+function Assert-SolidScene([IntPtr]$Window) {
+    $expectedRed = 255
+    $expectedGreen = 0
+    $expectedBlue = 0
+    $tolerance = 8
 
     $windowRect = New-Object RECT
     if (-not [AuroraWindowProbe]::GetWindowRect($Window, [ref]$windowRect)) {
@@ -56,10 +58,9 @@ function Assert-Cleared([IntPtr]$Window) {
     finally { $graphics.Dispose() }
 
     try {
-        # Sample across the drawable area; the heights avoid the title bar and
-        # the widths stay inside the window borders. A clear that did not fill
-        # the resized surface would show a non-clear pixel here.
-        $samples = @(@(0.25, 0.5), @(0.5, 0.35), @(0.5, 0.5), @(0.75, 0.5), @(0.5, 0.8))
+        # Sample the centre and a small cross around it. The framing keeps the
+        # quad over the middle of the view at every window size the check uses.
+        $samples = @(@(0.5, 0.5), @(0.48, 0.5), @(0.52, 0.5), @(0.5, 0.48), @(0.5, 0.52))
         foreach ($sample in $samples) {
             $x = [int]($width * $sample[0])
             $y = [int]($height * $sample[1])
@@ -68,7 +69,7 @@ function Assert-Cleared([IntPtr]$Window) {
                     [Math]::Abs($pixel.G - $expectedGreen) -gt $tolerance -or
                     [Math]::Abs($pixel.B - $expectedBlue) -gt $tolerance) {
                 throw ("Window pixel at ${x},${y} was $($pixel.R),$($pixel.G),$($pixel.B); " +
-                    "expected the clear color $expectedRed,$expectedGreen,$expectedBlue")
+                    "expected the solid scene colour $expectedRed,$expectedGreen,$expectedBlue")
             }
         }
     }
@@ -76,6 +77,7 @@ function Assert-Cleared([IntPtr]$Window) {
 }
 
 $Viewer = (Resolve-Path $Viewer).Path
+$Scene = (Resolve-Path $Scene).Path
 $driverDir = Join-Path $env:TEMP ("aurora-viewer-acceptance-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $driverDir | Out-Null
 
@@ -88,7 +90,7 @@ $driverPath = Join-Path $driverDir "run.cmd"
 # child's streams are redirected, so a cmd wrapper records it.
 @"
 @echo off
-"$Viewer" > "$stdoutPath" 2> "$stderrPath"
+"$Viewer" "$Scene" > "$stdoutPath" 2> "$stderrPath"
 echo %ERRORLEVEL% > "$exitPath"
 "@ | Set-Content -Path $driverPath -Encoding ASCII
 
@@ -140,7 +142,7 @@ try {
     $rect = New-Object RECT
     if (-not [AuroraWindowProbe]::GetClientRect($hwnd, [ref]$rect)) { throw "GetClientRect failed" }
     $expectedResize = "window resized to $($rect.Right)x$($rect.Bottom)"
-    Assert-Cleared $hwnd
+    Assert-SolidScene $hwnd
 
     # Moving a presented window must not disturb its surface.
     if (-not [AuroraWindowProbe]::SetWindowPos($hwnd, [IntPtr]::Zero, 40, 40, 0, 0,
@@ -148,7 +150,7 @@ try {
         throw "SetWindowPos move failed"
     }
     Start-Sleep -Milliseconds 200
-    Assert-Cleared $hwnd
+    Assert-SolidScene $hwnd
 
     # Minimize and restore repeatedly; the Viewer pauses while minimized and
     # recreates the swapchain after each restore. ShowWindow's return value
@@ -158,7 +160,7 @@ try {
         Start-Sleep -Milliseconds 400
         [AuroraWindowProbe]::ShowWindow($hwnd, $SW_RESTORE) | Out-Null
         Start-Sleep -Milliseconds 400
-        Assert-Cleared $hwnd
+        Assert-SolidScene $hwnd
     }
 
     if (-not [AuroraWindowProbe]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
@@ -195,7 +197,7 @@ try {
         throw "The window title was '$observedTitle', expected '$expectedTitle'"
     }
 
-    Write-Output "Viewer opened '$expectedTitle', resized, cleared, minimized, restored, closed, and exited 0"
+    Write-Output "Viewer opened '$expectedTitle', loaded the solid scene, resized, minimized, restored, closed, and exited 0"
 }
 catch {
     [Console]::Error.WriteLine($_.Exception.Message)

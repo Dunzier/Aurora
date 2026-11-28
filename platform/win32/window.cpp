@@ -56,6 +56,7 @@ public:
     [[nodiscard]] WindowSize size() const override {
         return size_;
     }
+    bool set_size(WindowSize size, std::string& error) override;
     [[nodiscard]] NativeWindowHandle native_handle() const override;
     void set_title(std::string title) override;
     void set_resize_callback(ResizeCallback callback) override;
@@ -178,6 +179,35 @@ bool Win32Window::pump_events() {
         DispatchMessageW(&message);
     }
     return !close_requested_;
+}
+
+bool Win32Window::set_size(WindowSize size, std::string& error) {
+    error.clear();
+    if (hwnd_ == nullptr) {
+        error = "the window is not open";
+        return false;
+    }
+    if (size.width <= 0 || size.height <= 0) {
+        error = "window width and height must be positive";
+        return false;
+    }
+
+    // SetWindowPos takes the outer window size, so translate the requested
+    // client area through the current window styles.
+    RECT rect{0, 0, size.width, size.height};
+    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
+    const DWORD ex_style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
+    if (AdjustWindowRectEx(&rect, style, FALSE, ex_style) == 0) {
+        error = last_error_message("AdjustWindowRectEx");
+        return false;
+    }
+    if (SetWindowPos(hwnd_, nullptr, 0, 0, static_cast<int>(rect.right - rect.left),
+                     static_cast<int>(rect.bottom - rect.top),
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) == 0) {
+        error = last_error_message("SetWindowPos");
+        return false;
+    }
+    return true;
 }
 
 NativeWindowHandle Win32Window::native_handle() const {

@@ -65,6 +65,11 @@ public:
         return kTestWindowSize;
     }
 
+    bool set_size(aurora::WindowSize, std::string& error) override {
+        error = "the viewer test window does not resize";
+        return false;
+    }
+
     aurora::NativeWindowHandle native_handle() const override {
         return kTestWindow;
     }

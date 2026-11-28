@@ -7,6 +7,7 @@
 - **Windows:** `aurora-viewer.exe` opens a window, clears it continuously, resizes without validation errors, and exits cleanly on close.
 - **Linux (WSL2):** the same viewer builds and runs under X11 via WSLg.
 - **CI:** GitHub Actions builds on `windows-latest` (MSVC) and `ubuntu-latest` (GCC), and runs the unit tests on both.
+- **Smoke:** `aurora-smoke` opens a window, initializes the engine, renders, resizes once, renders again, and completes a second initialize/shutdown cycle on Windows and under WSLg, validation-clean. It is a local command; CI builds it but does not run it.
 - **Tests:** the math types and the test harness are covered; no rendering golden tests yet.
 - **Dependencies:** nothing outside the allowlist in [ADR-0001](../adr/0001-no-third-party-dependencies.md).
 
@@ -26,7 +27,8 @@
 5. **Platform window layer** — one interface, two hand-written backends: Win32 and X11. Create/destroy, event pump, resize notification, native handle access.
 6. **Vulkan bootstrap** — instance, surface, device selection, swapchain, image views, dynamic rendering, command buffers, semaphores/fences, acquire/present, resize recreation, clean teardown.
 7. **Viewer** — main loop that polls events, clears the image, presents, and exits on close.
-8. **CI** — install Vulkan development headers on both runners; configure, build, and run CTest.
+8. **Smoke run** — a non-interactive executable that drives the window, engine, resize, and repeated lifecycle without a human.
+9. **CI** — install Vulkan development headers on both runners; configure, build, and run CTest.
 
 ## Repository layout
 
@@ -34,6 +36,7 @@
 engine/include/aurora/   public headers — the product's API
 engine/src/              engine implementation
 viewer/                  reference application
+smoke/                   non-interactive acceptance executable
 platform/win32/          Win32 window and input backend
 platform/x11/            X11 window and input backend
 tests/                   unit tests and the test harness

@@ -85,6 +85,25 @@ Pass `--version` to print the Aurora version and exit with status 0 without open
 Warnings in Aurora's own code are build errors by default. For local experimentation you can relax that with
 `-DAURORA_WARNINGS_AS_ERRORS=OFF` on the configure step; CI keeps it on.
 
+### Run the smoke check
+
+`aurora-smoke` is the non-interactive acceptance check for the real Vulkan path. It opens a visible window, initializes the engine, renders a fixed number of frames, requests a client-size change, forwards the observed size to the engine, renders again, shuts down, then initializes and shuts down a second time. It exits 0 only when every step succeeds and logs the failing step otherwise:
+
+```sh
+./build/windows-msvc-debug/aurora-smoke.exe   # Windows
+./build/linux-gcc-debug/aurora-smoke           # Linux/X11, including WSLg
+```
+
+Debug builds enable the Khronos validation layer when it is installed. To make validation output fail the run, execute the same executable through the opt-in CTest test, which checks both output streams:
+
+```sh
+cmake --preset windows-msvc-debug -DAURORA_WINDOW_TESTS=ON
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug -R smoke_run
+```
+
+On Linux, substitute `linux-gcc-debug`; the WSL wrapper sets the display and layer path. This stays local: CI leaves `AURORA_WINDOW_TESTS` off, builds the executable, and does not run it.
+
 ## Repository layout
 
 ```
@@ -93,6 +112,7 @@ engine/src/              engine implementation
 platform/win32/          Win32 window backend
 platform/x11/            X11 window backend
 viewer/                  reference application
+smoke/                   non-interactive acceptance executable
 tests/                   unit tests and the hand-written test harness
 scripts/                 agent build, format, and worktree helpers
 CMakePresets.json        configure, build, and test presets
@@ -125,10 +145,10 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render frames, resize the window twice (recreating the swapchain), resize it once without notifying the engine (exercising out-of-date recovery), minimize and restore it, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, and re-initialize after shutdown. With the option on, CTest also runs `viewer_window_acceptance`. The Windows check drives the real Viewer from PowerShell: it waits for its window, resizes it, samples the cleared pixels across the new surface, moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented clear colour, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. The Viewer's event-loop tests use a fake window and a fake engine and always run.
+On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render frames, resize the window twice (recreating the swapchain), resize it once without notifying the engine (exercising out-of-date recovery), minimize and restore it, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, and re-initialize after shutdown. With the option on, CTest also runs `viewer_window_acceptance` and the `smoke_run` acceptance executable. The Windows check drives the real Viewer from PowerShell: it waits for its window, resizes it, samples the cleared pixels across the new surface, moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented clear colour, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. The Viewer's event-loop tests use a fake window and a fake engine and always run.
 
 Debug builds enable the Khronos validation layer when the loader can find it; set `VK_LAYER_PATH` to the SDK's layer directory to run the real-window tests validation-clean.
 
 ## Continuous integration
 
-GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Windows job installs the LunarG Vulkan SDK with Chocolatey and exports `VULKAN_SDK`; the Linux job installs `libx11-dev`, `libvulkan-dev`, and `vulkan-validationlayers`. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks run locally.
+GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Windows job installs the LunarG Vulkan SDK with Chocolatey and exports `VULKAN_SDK`; the Linux job installs `libx11-dev`, `libvulkan-dev`, and `vulkan-validationlayers`. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks and the smoke executable run locally, and CI builds the smoke executable without running it.

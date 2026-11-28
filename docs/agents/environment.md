@@ -127,6 +127,26 @@ acceptance check samples the presented clear colour with `XGetImage`, like the
 Windows check, and also verifies the selected-device log, the resize, the exit
 code, and both output streams.
 
+## Smoke run
+
+`aurora-smoke` is the local acceptance check for the real Vulkan path. It needs
+a display, a Vulkan driver, and the validation environment:
+
+```sh
+# Windows (Git Bash)
+export VULKAN_SDK='C:\Users\startover\tools\VulkanSDK'
+export VK_LAYER_PATH='C:\Users\startover\tools\VulkanSDK\Bin'
+./build/windows-msvc-debug/aurora-smoke.exe
+
+# WSL (the wrapper sets VULKAN_SDK, VK_LAYER_PATH, DISPLAY, and the loader path)
+export WSL_UTF8=1
+wsl -e bash scripts/with-wsl.sh ./build/linux-gcc-debug/aurora-smoke
+```
+
+It exits non-zero when any lifecycle step fails. With `AURORA_WINDOW_TESTS=ON`,
+`ctest --preset <preset> -R smoke_run` also runs it and fails on any
+`Validation Error` or `VUID-` line.
+
 ## Formatting
 
 Aurora's C++ is formatted with clang-format **19.1.5**. Run the check before

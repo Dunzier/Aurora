@@ -69,6 +69,13 @@ public:
     // Current client-area size in pixels; zero while the window is minimized.
     [[nodiscard]] virtual WindowSize size() const = 0;
 
+    // Requests a new client-area size from the window system. The platform may
+    // apply it asynchronously: the new size arrives through the resize callback
+    // and size() once the window processes the change, so callers should not
+    // assume it is immediate. Returns false and fills `error` when the request
+    // cannot be made, including for a non-positive size.
+    [[nodiscard]] virtual bool set_size(WindowSize size, std::string& error) = 0;
+
     // Native handle suitable for handing to the renderer.
     [[nodiscard]] virtual NativeWindowHandle native_handle() const = 0;
 

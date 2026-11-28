@@ -90,6 +90,15 @@ target_link_libraries(aurora_viewer_app PUBLIC aurora PRIVATE aurora_project_opt
 add_executable(aurora-viewer viewer/main.cpp)
 target_link_libraries(aurora-viewer PRIVATE aurora_viewer_app aurora_project_options)
 
+# The smoke run is a non-interactive acceptance executable. Its sequence lives
+# in a library so the unit tests can drive it with a fake window and engine.
+add_library(aurora_smoke_app STATIC smoke/smoke_app.cpp)
+target_include_directories(aurora_smoke_app PUBLIC ${PROJECT_SOURCE_DIR}/smoke)
+target_link_libraries(aurora_smoke_app PUBLIC aurora PRIVATE aurora_project_options Threads::Threads)
+
+add_executable(aurora-smoke smoke/main.cpp)
+target_link_libraries(aurora-smoke PRIVATE aurora_smoke_app aurora_project_options)
+
 if(BUILD_TESTING)
     add_executable(aurora_tests
         tests/engine_test.cpp
@@ -99,6 +108,7 @@ if(BUILD_TESTING)
         tests/projection_test.cpp
         tests/public_headers_test.cpp
         tests/quat_test.cpp
+        tests/smoke_app_test.cpp
         tests/transform_test.cpp
         tests/vec_test.cpp
         tests/version_test.cpp
@@ -106,7 +116,8 @@ if(BUILD_TESTING)
         tests/window_test.cpp
     )
     target_include_directories(aurora_tests PRIVATE tests)
-    target_link_libraries(aurora_tests PRIVATE aurora aurora_viewer_app aurora_project_options)
+    target_link_libraries(aurora_tests PRIVATE aurora aurora_viewer_app aurora_smoke_app
+        aurora_project_options)
 
     if(WIN32 AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp tests/engine_window_test.cpp)
@@ -131,6 +142,14 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:aurora_x11_window_driver>
                 ${PROJECT_VERSION}
         )
+    endif()
+
+    if(AURORA_WINDOW_TESTS)
+        # The smoke run drives its own window to completion and reports through
+        # its exit code; fail it on any validation output from either stream.
+        add_test(NAME smoke_run COMMAND $<TARGET_FILE:aurora-smoke>)
+        set_tests_properties(smoke_run PROPERTIES
+            FAIL_REGULAR_EXPRESSION "Validation Error;VUID-")
     endif()
 
     add_test(NAME aurora_tests COMMAND aurora_tests)

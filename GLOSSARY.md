@@ -51,6 +51,10 @@ _Avoid_: Iconic, hidden
 The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
 _Avoid_: Demo app, editor
 
+**Smoke run**:
+The non-interactive `aurora-smoke` executable. It opens a native window, initializes the engine, renders a fixed number of frames, resizes the window once, renders again, and completes a second initialize/shutdown cycle, reporting success through its exit code.
+_Avoid_: Test app, demo
+
 **Window**:
-An operating-system window owned by the host application. The window helper creates it, pumps its events, reports resizes (including a zero size while minimized), and exposes its native handle; the engine renders into it but never creates it.
+An operating-system window owned by the host application. The window helper creates it, pumps its events, reports resizes (including a zero size while minimized), sets its client size on request, and exposes its native handle; the engine renders into it but never creates it.
 _Avoid_: Surface (the Vulkan presentation object), canvas

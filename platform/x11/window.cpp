@@ -73,6 +73,7 @@ public:
     [[nodiscard]] WindowSize size() const override {
         return size_;
     }
+    bool set_size(WindowSize size, std::string& error) override;
     [[nodiscard]] NativeWindowHandle native_handle() const override;
     void set_title(std::string title) override;
     void set_resize_callback(ResizeCallback callback) override;
@@ -198,6 +199,28 @@ bool X11Window::pump_events() {
         }
     }
     return !close_requested_;
+}
+
+bool X11Window::set_size(WindowSize size, std::string& error) {
+    error.clear();
+    if (display_ == nullptr || window_ == 0) {
+        error = "the window is not open";
+        return false;
+    }
+    if (size.width <= 0 || size.height <= 0) {
+        error = "window width and height must be positive";
+        return false;
+    }
+
+    XErrorTrap trap;
+    XResizeWindow(display_, window_, static_cast<unsigned int>(size.width),
+                  static_cast<unsigned int>(size.height));
+    XSync(display_, False);
+    if (trap.error_code() != 0) {
+        error = x11_error("XResizeWindow", trap.error_code());
+        return false;
+    }
+    return true;
 }
 
 NativeWindowHandle X11Window::native_handle() const {

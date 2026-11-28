@@ -15,7 +15,7 @@ else
     exit 2
 fi
 
-mapfile -t files < <(find engine viewer platform tests -type f \( -name '*.cpp' -o -name '*.hpp' \))
+mapfile -t files < <(find engine viewer smoke platform tests -type f \( -name '*.cpp' -o -name '*.hpp' \))
 if [ "${#files[@]}" -eq 0 ]; then
     echo "check-format: no C++ files found" >&2
     exit 1

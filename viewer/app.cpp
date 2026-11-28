@@ -21,7 +21,7 @@ std::string window_resize_message(WindowSize size) {
 }  // namespace
 
 int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
-        std::string_view window_title, Logger& logger) {
+        std::string_view scene_path, std::string_view window_title, Logger& logger) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -47,8 +47,18 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
         return 1;
     }
 
+    error.clear();
+    SceneHandle scene;
+    if (engine->load_scene(scene_path, scene, error) != EngineStatus::Ok) {
+        logger.error("failed to load scene '" + std::string(scene_path) + "': " + error);
+        engine->shutdown();
+        window->close();
+        return 1;
+    }
+
     const DeviceInfo& device = engine->device();
     logger.info("Vulkan device: " + device.name + " (" + std::string(to_string(device.type)) + ')');
+    logger.info("scene: " + std::string(scene_path));
     window->set_title(std::string(window_title) + " - " + device.name);
 
     bool minimized = false;
@@ -68,8 +78,8 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
         }
 
         std::string frame_error;
-        if (engine->render_frame(frame_error) != EngineStatus::Ok) {
-            logger.error("failed to render a frame: " + frame_error);
+        if (engine->render_scene(scene, frame_error) != EngineStatus::Ok) {
+            logger.error("failed to render the scene: " + frame_error);
             engine->shutdown();
             window->close();
             return 1;

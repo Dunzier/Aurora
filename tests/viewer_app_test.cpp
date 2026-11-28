@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "options.hpp"
 
 #include <aurora/engine.hpp>
 #include <aurora/window.hpp>
@@ -20,11 +21,15 @@ struct RunTrace {
     std::vector<bool> pump_results{false};
     std::vector<aurora::WindowSize> window_resizes;
     std::vector<std::string> window_titles;
+    std::string loaded_path;
+    aurora::SceneHandle loaded_scene{};
+    aurora::SceneHandle rendered_scene{};
     int pump_calls = 0;
     int close_calls = 0;
     int engine_create_calls = 0;
     int initialize_calls = 0;
-    int render_calls = 0;
+    int load_calls = 0;
+    int scene_render_calls = 0;
     int resize_calls = 0;
     int shutdown_calls = 0;
     bool resize_callback_registered = false;
@@ -33,10 +38,12 @@ struct RunTrace {
     bool fail_engine_create = false;
     std::string engine_create_error = "no engine backend";
     aurora::EngineStatus initialize_status = aurora::EngineStatus::Ok;
-    aurora::EngineStatus render_status = aurora::EngineStatus::Ok;
+    aurora::EngineStatus load_status = aurora::EngineStatus::Ok;
+    aurora::EngineStatus scene_render_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus resize_status = aurora::EngineStatus::Ok;
     std::string initialize_error = "initialize refused";
-    std::string render_error = "device lost";
+    std::string load_error = "scene asset is invalid";
+    std::string scene_render_error = "device lost";
     std::string resize_error = "resize refused";
     aurora::DeviceInfo device{.name = "Aurora Test Device",
                               .type = aurora::DeviceType::DiscreteGpu};
@@ -45,6 +52,7 @@ struct RunTrace {
 constexpr aurora::NativeWindowHandle kTestWindow{aurora::NativeWindowKind::Win32, 0x1234};
 constexpr aurora::WindowSize kTestWindowSize{320, 200};
 constexpr std::string_view kWindowTitle = "Aurora test";
+constexpr std::string_view kScenePath = "assets/test-scene.glb";
 
 class FakeWindow final : public aurora::Window {
 public:
@@ -109,12 +117,36 @@ public:
     }
 
     aurora::EngineStatus render_frame(std::string& error) override {
-        ++trace_->render_calls;
-        trace_->events.push_back("engine.render");
-        if (trace_->render_status != aurora::EngineStatus::Ok) {
-            error = trace_->render_error;
+        error = "the viewer must render a scene";
+        return aurora::EngineStatus::VulkanError;
+    }
+
+    aurora::EngineStatus load_scene(std::string_view path, aurora::SceneHandle& scene,
+                                    std::string& error) override {
+        ++trace_->load_calls;
+        trace_->loaded_path = std::string(path);
+        trace_->events.push_back("engine.load_scene");
+        if (trace_->load_status != aurora::EngineStatus::Ok) {
+            scene = {};
+            error = trace_->load_error;
+            return trace_->load_status;
         }
-        return trace_->render_status;
+        scene = {};
+        if (create_scene(scene, error) != aurora::EngineStatus::Ok) {
+            return aurora::EngineStatus::NotInitialized;
+        }
+        trace_->loaded_scene = scene;
+        return aurora::EngineStatus::Ok;
+    }
+
+    aurora::EngineStatus render_scene(aurora::SceneHandle scene, std::string& error) override {
+        ++trace_->scene_render_calls;
+        trace_->rendered_scene = scene;
+        trace_->events.push_back("engine.render_scene");
+        if (trace_->scene_render_status != aurora::EngineStatus::Ok) {
+            error = trace_->scene_render_error;
+        }
+        return trace_->scene_render_status;
     }
 
     aurora::EngineStatus resize(aurora::WindowSize size, std::string& error) override {
@@ -127,16 +159,16 @@ public:
         return trace_->resize_status;
     }
 
-    void shutdown() noexcept override {
-        ++trace_->shutdown_calls;
-        trace_->events.push_back("engine.shutdown");
-    }
-
     [[nodiscard]] const aurora::DeviceInfo& device() const noexcept override {
         return trace_->device;
     }
 
 private:
+    void shutdown_impl() noexcept override {
+        ++trace_->shutdown_calls;
+        trace_->events.push_back("engine.shutdown");
+    }
+
     RunTrace* trace_;
 };
 
@@ -159,27 +191,79 @@ aurora::viewer::EngineFactory make_engine_factory(RunTrace& trace) {
 
 }  // namespace
 
+AURORA_TEST(viewer_options_default_to_the_bundled_box_sample) {
+    const char* argv[] = {"aurora-viewer"};
+    const aurora::viewer::Options options = aurora::viewer::parse_options(1, argv);
+
+    CHECK(!options.show_version);
+    CHECK_STR_EQ(options.error, "");
+    CHECK_STR_EQ(options.scene_path, "assets/BoxTextured/glTF-Binary/BoxTextured.glb");
+}
+
+AURORA_TEST(viewer_options_accept_one_scene_path_and_the_version_flag) {
+    const char* scene_argv[] = {"aurora-viewer", "my-scene.glb"};
+    const aurora::viewer::Options scene_options = aurora::viewer::parse_options(2, scene_argv);
+    CHECK_STR_EQ(scene_options.error, "");
+    CHECK_STR_EQ(scene_options.scene_path, "my-scene.glb");
+
+    const char* version_argv[] = {"aurora-viewer", "--version"};
+    const aurora::viewer::Options version_options = aurora::viewer::parse_options(2, version_argv);
+    CHECK(version_options.show_version);
+    CHECK_STR_EQ(version_options.error, "");
+
+    const char* both_argv[] = {"aurora-viewer", "my-scene.glb", "--version"};
+    const aurora::viewer::Options both_options = aurora::viewer::parse_options(3, both_argv);
+    CHECK(both_options.show_version);
+    CHECK_STR_EQ(both_options.scene_path, "my-scene.glb");
+}
+
+AURORA_TEST(viewer_options_reject_unknown_flags_and_extra_paths) {
+    const char* unknown_argv[] = {"aurora-viewer", "--fast"};
+    const aurora::viewer::Options unknown = aurora::viewer::parse_options(2, unknown_argv);
+    CHECK(unknown.error.find("unknown option") != std::string::npos);
+
+    const char* extra_argv[] = {"aurora-viewer", "one.glb", "two.glb"};
+    const aurora::viewer::Options extra = aurora::viewer::parse_options(3, extra_argv);
+    CHECK(extra.error.find("only one scene path") != std::string::npos);
+}
+
 AURORA_TEST(viewer_returns_zero_after_normal_close) {
     RunTrace trace;
     trace.pump_results = {true, false};
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.pump_calls, 2);
     CHECK_EQ(trace.initialize_calls, 1);
-    CHECK_EQ(trace.render_calls, 1);
+    CHECK_EQ(trace.load_calls, 1);
+    CHECK_EQ(trace.scene_render_calls, 1);
     CHECK_EQ(trace.shutdown_calls, 1);
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.init_desc.window.kind == kTestWindow.kind);
     CHECK(trace.init_desc.window.value == kTestWindow.value);
     CHECK(trace.init_desc.size == kTestWindowSize);
+    CHECK(trace.rendered_scene == trace.loaded_scene);
+    CHECK(trace.loaded_scene);
     CHECK(trace.events ==
-          (std::vector<std::string>{"engine.initialize", "window.title", "engine.render",
-                                    "engine.shutdown", "window.close"}));
+          (std::vector<std::string>{"engine.initialize", "engine.load_scene", "window.title",
+                                    "engine.render_scene", "engine.shutdown", "window.close"}));
+}
+
+AURORA_TEST(viewer_passes_the_scene_path_to_the_engine) {
+    RunTrace trace;
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
+
+    CHECK_EQ(exit_code, 0);
+    CHECK_STR_EQ(trace.loaded_path, kScenePath);
+    CHECK(output.str().find(std::string("scene: ") + std::string(kScenePath)) != std::string::npos);
 }
 
 AURORA_TEST(viewer_logs_the_selected_device) {
@@ -187,8 +271,8 @@ AURORA_TEST(viewer_logs_the_selected_device) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("Vulkan device: Aurora Test Device (discrete GPU)") !=
@@ -200,8 +284,8 @@ AURORA_TEST(viewer_titles_the_window_with_the_selected_device) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(trace.window_titles == (std::vector<std::string>{"Aurora test - Aurora Test Device"}));
@@ -217,12 +301,13 @@ AURORA_TEST(viewer_returns_non_zero_when_window_creation_fails) {
             error = "no display available";
             return nullptr;
         },
-        make_engine_factory(trace), kWindowTitle, logger);
+        make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("no display available") != std::string::npos);
     CHECK_EQ(trace.engine_create_calls, 0);
     CHECK_EQ(trace.initialize_calls, 0);
+    CHECK_EQ(trace.load_calls, 0);
 }
 
 AURORA_TEST(viewer_returns_non_zero_when_engine_creation_fails) {
@@ -232,8 +317,8 @@ AURORA_TEST(viewer_returns_non_zero_when_engine_creation_fails) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("no engine backend") != std::string::npos);
@@ -250,18 +335,42 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_initialization_fails) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("vkCreateInstance failed") != std::string::npos);
     CHECK_EQ(trace.shutdown_calls, 1);
-    CHECK_EQ(trace.render_calls, 0);
+    CHECK_EQ(trace.load_calls, 0);
+    CHECK_EQ(trace.scene_render_calls, 0);
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.window_titles.empty());
     CHECK(!trace.resize_callback_registered);
     CHECK(trace.events ==
           (std::vector<std::string>{"engine.initialize", "engine.shutdown", "window.close"}));
+}
+
+AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_scene_loading_fails) {
+    RunTrace trace;
+    trace.load_status = aurora::EngineStatus::AssetError;
+    trace.load_error = "cannot load scene 'bad.glb': required extensions are not supported";
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), "bad.glb", kWindowTitle, logger);
+
+    CHECK_EQ(exit_code, 1);
+    CHECK(output.str().find("required extensions are not supported") != std::string::npos);
+    CHECK_EQ(trace.load_calls, 1);
+    CHECK_EQ(trace.scene_render_calls, 0);
+    CHECK_EQ(trace.shutdown_calls, 1);
+    CHECK_EQ(trace.close_calls, 1);
+    CHECK(trace.window_titles.empty());
+    CHECK(!trace.resize_callback_registered);
+    CHECK(trace.events == (std::vector<std::string>{"engine.initialize", "engine.load_scene",
+                                                    "engine.shutdown", "window.close"}));
 }
 
 AURORA_TEST(viewer_forwards_resizes_to_the_engine_and_logs_them) {
@@ -272,8 +381,8 @@ AURORA_TEST(viewer_forwards_resizes_to_the_engine_and_logs_them) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("window resized to 640x480") != std::string::npos);
@@ -290,13 +399,13 @@ AURORA_TEST(viewer_pauses_rendering_while_the_window_is_minimized) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.resize_calls, 2);
     CHECK(trace.engine_resizes == (std::vector<aurora::WindowSize>{{0, 0}, {320, 200}}));
-    CHECK_EQ(trace.render_calls, 1);
+    CHECK_EQ(trace.scene_render_calls, 1);
     CHECK_EQ(trace.shutdown_calls, 1);
     CHECK(output.str().find("window resized to 0x0") != std::string::npos);
 }
@@ -311,32 +420,32 @@ AURORA_TEST(viewer_logs_a_resize_failure_and_keeps_running) {
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("swapchain recreation failed") != std::string::npos);
-    CHECK_EQ(trace.render_calls, 1);
+    CHECK_EQ(trace.scene_render_calls, 1);
     CHECK_EQ(trace.shutdown_calls, 1);
 }
 
-AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_a_frame_fails) {
+AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_a_scene_render_fails) {
     RunTrace trace;
     trace.pump_results = {true};
-    trace.render_status = aurora::EngineStatus::VulkanError;
-    trace.render_error = "vkQueueSubmit failed";
+    trace.scene_render_status = aurora::EngineStatus::VulkanError;
+    trace.scene_render_error = "vkQueueSubmit failed";
 
     std::ostringstream output;
     aurora::Logger logger(output);
 
-    const int exit_code = aurora::viewer::run(make_window_factory(trace),
-                                              make_engine_factory(trace), kWindowTitle, logger);
+    const int exit_code = aurora::viewer::run(
+        make_window_factory(trace), make_engine_factory(trace), kScenePath, kWindowTitle, logger);
 
     CHECK_EQ(exit_code, 1);
     CHECK(output.str().find("vkQueueSubmit failed") != std::string::npos);
     CHECK_EQ(trace.shutdown_calls, 1);
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.events ==
-          (std::vector<std::string>{"engine.initialize", "window.title", "engine.render",
-                                    "engine.shutdown", "window.close"}));
+          (std::vector<std::string>{"engine.initialize", "engine.load_scene", "window.title",
+                                    "engine.render_scene", "engine.shutdown", "window.close"}));
 }

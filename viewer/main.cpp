@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "options.hpp"
 
 #include <aurora/log.hpp>
 #include <aurora/version.hpp>
@@ -6,21 +7,11 @@
 
 #include <iostream>
 #include <string>
-#include <string_view>
 
 namespace {
 
 constexpr int kDefaultWindowWidth = 1280;
 constexpr int kDefaultWindowHeight = 720;
-
-bool has_version_flag(int argc, char** argv) {
-    for (int index = 1; index < argc; ++index) {
-        if (std::string_view(argv[index]) == "--version") {
-            return true;
-        }
-    }
-    return false;
-}
 
 std::string window_title() {
     return "Aurora " + std::string(aurora::version_string());
@@ -30,14 +21,19 @@ std::string window_title() {
 
 int main(int argc, char** argv) {
     const std::string title = window_title();
+    const aurora::viewer::Options options = aurora::viewer::parse_options(argc, argv);
 
-    if (has_version_flag(argc, argv)) {
+    if (options.show_version) {
         std::cout << title << '\n';
         return 0;
     }
 
     aurora::Logger logger;
     logger.info(title);
+    if (!options.error.empty()) {
+        logger.error(options.error);
+        return 1;
+    }
 
     const aurora::viewer::WindowFactory window_factory = [&title](std::string& error) {
         const aurora::WindowDesc desc{
@@ -51,5 +47,5 @@ int main(int argc, char** argv) {
         return aurora::Engine::create(error);
     };
 
-    return aurora::viewer::run(window_factory, engine_factory, title, logger);
+    return aurora::viewer::run(window_factory, engine_factory, options.scene_path, title, logger);
 }

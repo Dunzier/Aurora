@@ -2,6 +2,7 @@
 
 #include <aurora/window.hpp>
 
+#include <filesystem>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -117,8 +118,10 @@ AURORA_TEST(viewer_returns_zero_after_a_real_window_closes) {
             }
             return window;
         },
-        [](std::string& error) { return aurora::Engine::create(error); }, "Aurora viewer test",
-        logger);
+        [](std::string& error) { return aurora::Engine::create(error); },
+        (std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb")
+            .string(),
+        "Aurora viewer test", logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("Vulkan device: ") != std::string::npos);

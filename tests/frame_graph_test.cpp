@@ -9,7 +9,10 @@
 namespace {
 
 using aurora::detail::build_frame_plan;
+using aurora::detail::execute_frame_graph;
 using aurora::detail::FramePlan;
+using aurora::detail::GraphImage;
+using aurora::detail::GraphPass;
 using aurora::detail::ImageDesc;
 using aurora::detail::ImageUse;
 using aurora::detail::PassDesc;
@@ -50,9 +53,15 @@ PassDesc pass(std::string name) {
     return desc;
 }
 
-const PlannedBarrier* find_barrier(const PlannedPass& pass, std::uint32_t image) {
+// The executor checks the plan before it records anything, so these error
+// paths never touch Vulkan and do not need a device.
+VkCommandBuffer fake_command_buffer() {
+    return reinterpret_cast<VkCommandBuffer>(static_cast<std::uintptr_t>(1));
+}
+
+const PlannedBarrier* find_barrier(const PlannedPass& pass, std::uint32_t image_index) {
     for (const PlannedBarrier& barrier : pass.barriers_before) {
-        if (barrier.image == image) {
+        if (barrier.image_index == image_index) {
             return &barrier;
         }
     }
@@ -132,7 +141,7 @@ AURORA_TEST(frame_plan_barriers_a_read_after_a_write) {
     }
 
     const aurora::detail::PlannedBarrier& barrier = plan.passes[1].barriers_before[0];
-    CHECK_EQ(barrier.image, 0U);
+    CHECK_EQ(barrier.image_index, 0U);
     CHECK_EQ(barrier.old_layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
     CHECK_EQ(barrier.new_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     CHECK_EQ(barrier.src_stage, kDepthWriteStage);
@@ -169,13 +178,44 @@ AURORA_TEST(frame_plan_barriers_a_write_after_a_write) {
     }
 
     const aurora::detail::PlannedBarrier& barrier = plan.passes[1].barriers_before[0];
-    CHECK_EQ(barrier.image, 0U);
+    CHECK_EQ(barrier.image_index, 0U);
     CHECK_EQ(barrier.old_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     CHECK_EQ(barrier.new_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     CHECK_EQ(barrier.src_stage, kColorAttachmentStage);
     CHECK_EQ(barrier.src_access, kColorWriteAccess);
     CHECK_EQ(barrier.dst_stage, kColorAttachmentStage);
     CHECK_EQ(barrier.dst_access, kColorWriteAccess);
+}
+
+AURORA_TEST(frame_plan_barriers_a_first_use_after_prior_writes) {
+    ImageDesc depth;
+    depth.name = "depth";
+    depth.initial_layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth.initial_stage = kDepthWriteStage;
+    depth.initial_access = kDepthWriteAccess;
+
+    PassDesc opaque = pass("opaque");
+    opaque.writes.push_back(depth_write(0));
+
+    const std::vector<ImageDesc> images{depth};
+    const std::vector<PassDesc> passes{opaque};
+    FramePlan plan;
+    std::string error;
+    CHECK(build_frame_plan(images, passes, plan, error));
+    CHECK_EQ(plan.passes.size(), std::size_t{1});
+    CHECK_EQ(plan.passes[0].barriers_before.size(), std::size_t{1});
+    if (plan.passes[0].barriers_before.size() != 1) {
+        return;
+    }
+
+    const PlannedBarrier& barrier = plan.passes[0].barriers_before[0];
+    CHECK_EQ(barrier.image_index, 0U);
+    CHECK_EQ(barrier.old_layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    CHECK_EQ(barrier.new_layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    CHECK_EQ(barrier.src_stage, kDepthWriteStage);
+    CHECK_EQ(barrier.src_access, kDepthWriteAccess);
+    CHECK_EQ(barrier.dst_stage, kDepthWriteStage);
+    CHECK_EQ(barrier.dst_access, kDepthWriteAccess);
 }
 
 AURORA_TEST(frame_plan_plans_layout_transitions_for_clear_shadow_and_opaque) {
@@ -407,6 +447,40 @@ AURORA_TEST(frame_plan_orders_read_modify_write_passes_without_a_cycle) {
     CHECK_EQ(plan.passes[2].barriers_before.size(), std::size_t{1});
 }
 
+AURORA_TEST(frame_graph_executor_maps_a_planned_barrier_to_synchronization2) {
+    const auto fake_image = reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(0x1234));
+    aurora::detail::GraphImage image;
+    image.image = fake_image;
+    image.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+
+    aurora::detail::PlannedBarrier planned;
+    planned.image_index = 0;
+    planned.old_layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    planned.new_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    planned.src_stage = kDepthWriteStage;
+    planned.src_access = kDepthWriteAccess;
+    planned.dst_stage = kFragmentReadStage;
+    planned.dst_access = kSampledReadAccess;
+
+    const VkImageMemoryBarrier2 barrier = aurora::detail::to_vulkan_barrier(planned, image);
+    CHECK_EQ(barrier.sType, VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
+    CHECK(barrier.image == fake_image);
+    CHECK_EQ(barrier.oldLayout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    CHECK_EQ(barrier.newLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    CHECK_EQ(barrier.srcStageMask, kDepthWriteStage);
+    CHECK_EQ(barrier.srcAccessMask, kDepthWriteAccess);
+    CHECK_EQ(barrier.dstStageMask, kFragmentReadStage);
+    CHECK_EQ(barrier.dstAccessMask, kSampledReadAccess);
+    CHECK_EQ(barrier.srcQueueFamilyIndex, VK_QUEUE_FAMILY_IGNORED);
+    CHECK_EQ(barrier.dstQueueFamilyIndex, VK_QUEUE_FAMILY_IGNORED);
+    CHECK_EQ(barrier.subresourceRange.aspectMask,
+             static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT));
+    CHECK_EQ(barrier.subresourceRange.baseMipLevel, 0U);
+    CHECK_EQ(barrier.subresourceRange.levelCount, 1U);
+    CHECK_EQ(barrier.subresourceRange.baseArrayLayer, 0U);
+    CHECK_EQ(barrier.subresourceRange.layerCount, 1U);
+}
+
 AURORA_TEST(frame_plan_runs_a_reader_after_every_writer_of_its_image) {
     ImageDesc color;
     color.name = "color";
@@ -431,4 +505,44 @@ AURORA_TEST(frame_plan_runs_a_reader_after_every_writer_of_its_image) {
     CHECK_STR_EQ(plan.passes[0].name, "first");
     CHECK_STR_EQ(plan.passes[1].name, "last");
     CHECK_STR_EQ(plan.passes[2].name, "read");
+}
+
+AURORA_TEST(frame_graph_executor_rejects_a_plan_with_an_undeclared_pass) {
+    PlannedPass planned;
+    planned.pass_index = 1;
+    planned.name = "missing";
+    FramePlan plan;
+    plan.passes.push_back(planned);
+
+    const std::vector<GraphPass> passes(1);
+    std::vector<GraphImage> images(1);
+    std::string error;
+    CHECK(!execute_frame_graph(fake_command_buffer(), plan, passes, images, {16, 16}, error));
+    CHECK(error.find("undeclared pass") != std::string::npos);
+}
+
+AURORA_TEST(frame_graph_executor_rejects_a_plan_with_an_undeclared_image) {
+    PlannedPass planned;
+    planned.pass_index = 0;
+    planned.name = "clear";
+    PlannedBarrier barrier;
+    barrier.image_index = 1;
+    planned.barriers_before.push_back(barrier);
+    FramePlan plan;
+    plan.passes.push_back(planned);
+
+    const std::vector<GraphPass> passes(1);
+    std::vector<GraphImage> images(1);
+    std::string error;
+    CHECK(!execute_frame_graph(fake_command_buffer(), plan, passes, images, {16, 16}, error));
+    CHECK(error.find("undeclared image") != std::string::npos);
+}
+
+AURORA_TEST(frame_graph_executor_requires_a_command_buffer) {
+    const FramePlan plan;
+    const std::vector<GraphPass> passes;
+    std::vector<GraphImage> images;
+    std::string error;
+    CHECK(!execute_frame_graph(VK_NULL_HANDLE, plan, passes, images, {16, 16}, error));
+    CHECK(!error.empty());
 }

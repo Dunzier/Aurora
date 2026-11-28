@@ -3,6 +3,8 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -41,7 +43,7 @@ struct PassDesc {
 
 // An image memory barrier to emit before a pass, in synchronization2 terms.
 struct PlannedBarrier {
-    std::uint32_t image = 0;
+    std::uint32_t image_index = 0;
     VkImageLayout old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageLayout new_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkPipelineStageFlags2 src_stage = 0;
@@ -59,6 +61,97 @@ struct PlannedPass {
 
 struct FramePlan {
     std::vector<PlannedPass> passes;  // execution order
+};
+
+// A frame graph image backed by Vulkan objects. The executor updates the
+// layout to the image's last planned use; a persistent image carries that
+// layout across frames, while an imported image is rebuilt each frame.
+struct GraphImage {
+    VkImage image = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+
+// The dynamic-rendering attachment a pass opens for an image.
+struct GraphAttachment {
+    std::uint32_t image_index = 0;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkAttachmentLoadOp load = VK_ATTACHMENT_LOAD_OP_LOAD;
+    VkAttachmentStoreOp store = VK_ATTACHMENT_STORE_OP_STORE;
+    VkClearValue clear_value{};
+};
+
+// One declared pass as the executor records it: optional color and depth
+// attachments for the dynamic-rendering scope and the work inside it.
+// `record` may be empty for a pass that only clears; a pass without
+// attachments records its work without opening a scope.
+struct GraphPass {
+    std::optional<GraphAttachment> color;
+    std::optional<GraphAttachment> depth;
+    std::function<bool(VkCommandBuffer, std::string&)> record;
+};
+
+// Maps one planned barrier to the synchronization2 form. The image supplies
+// the handle and aspect.
+[[nodiscard]] VkImageMemoryBarrier2 to_vulkan_barrier(const PlannedBarrier& planned,
+                                                      const GraphImage& image) noexcept;
+
+// Records the barriers in one vkCmdPipelineBarrier2 call. Every barrier must
+// refer to a declared image.
+void record_barriers(VkCommandBuffer command_buffer, std::span<const PlannedBarrier> barriers,
+                     std::span<const GraphImage> images);
+
+// Executes a plan in order: each pass's barriers, then its dynamic-rendering
+// scope and record callback. `passes` is indexed by declaration index. Updates
+// each image's layout to its final planned layout. Returns false and fills
+// `error` when the plan and the declarations disagree or a pass fails.
+[[nodiscard]] bool execute_frame_graph(VkCommandBuffer command_buffer, const FramePlan& plan,
+                                       std::span<const GraphPass> passes,
+                                       std::span<GraphImage> images, VkExtent2D extent,
+                                       std::string& error);
+
+// Owns the frame graph's persistent images. The depth image is allocated for
+// the swapchain extent, recreated on resize, and keeps its layout across
+// frames. The device must be idle before destroy or recreate.
+class GraphResourcePool {
+public:
+    GraphResourcePool() = default;
+    GraphResourcePool(const GraphResourcePool&) = delete;
+    GraphResourcePool& operator=(const GraphResourcePool&) = delete;
+    ~GraphResourcePool() = default;
+
+    [[nodiscard]] bool create(VkPhysicalDevice physical_device, VkDevice device, VkExtent2D extent,
+                              std::string& error);
+    [[nodiscard]] bool recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error);
+    void destroy(VkDevice device) noexcept;
+
+    [[nodiscard]] VkFormat depth_format() const noexcept {
+        return depth_format_;
+    }
+    [[nodiscard]] VkImageLayout depth_layout() const noexcept;
+    [[nodiscard]] const GraphImage& depth() const noexcept {
+        return depth_;
+    }
+    [[nodiscard]] bool depth_written() const noexcept {
+        return depth_written_;
+    }
+
+    // Records that a frame used the depth image and left it in `layout`.
+    void record_depth_use(VkImageLayout layout) noexcept {
+        depth_.layout = layout;
+        depth_written_ = true;
+    }
+
+private:
+    [[nodiscard]] bool create_depth(VkDevice device, VkExtent2D extent, std::string& error);
+    void destroy_depth(VkDevice device) noexcept;
+
+    VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
+    VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
+    GraphImage depth_{};
+    VkDeviceMemory depth_memory_ = VK_NULL_HANDLE;
+    bool depth_written_ = false;
 };
 
 // Builds a plan from image and pass declarations. Every pass that writes an

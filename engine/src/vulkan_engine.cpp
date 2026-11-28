@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "asset/loader.hpp"
+#include "frame_graph.hpp"
 #include "vulkan_common.hpp"
 #include "vulkan_scene.hpp"
 #include "vulkan_surface.hpp"
@@ -156,15 +157,16 @@ bool supports_device_extension(VkPhysicalDevice device, const char* name) {
     return has_name(extensions, name);
 }
 
-// Dynamically rendered clears need the Vulkan 1.3 dynamicRendering feature.
-bool supports_dynamic_rendering(VkPhysicalDevice device) {
+// Dynamic rendering and synchronization2 are the Vulkan 1.3 features the
+// frame graph and scene path rely on.
+bool supports_render_features(VkPhysicalDevice device) {
     VkPhysicalDeviceVulkan13Features features{};
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     VkPhysicalDeviceFeatures2 query{};
     query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     query.pNext = &features;
     vkGetPhysicalDeviceFeatures2(device, &query);
-    return features.dynamicRendering == VK_TRUE;
+    return features.dynamicRendering == VK_TRUE && features.synchronization2 == VK_TRUE;
 }
 
 // Finds a queue family that can both render and present to the surface, so the
@@ -237,7 +239,7 @@ bool select_physical_device(VkInstance instance, VkSurfaceKHR surface, DeviceCan
         if (candidate.properties.apiVersion < VK_API_VERSION_1_3) {
             continue;
         }
-        if (!supports_dynamic_rendering(device) || !surface_supports_swapchain(device, surface)) {
+        if (!supports_render_features(device) || !surface_supports_swapchain(device, surface)) {
             continue;
         }
 
@@ -253,7 +255,7 @@ bool select_physical_device(VkInstance instance, VkSurfaceKHR surface, DeviceCan
 
     if (!have_fallback) {
         error = "no Vulkan 1.3 physical device supports graphics, presentation, "
-                "VK_KHR_swapchain, and dynamic rendering";
+                "VK_KHR_swapchain, dynamic rendering, and synchronization2";
         return false;
     }
     selected = fallback;
@@ -286,6 +288,7 @@ bool create_logical_device(const DeviceCandidate& candidate, VkDevice& device, s
     VkPhysicalDeviceVulkan13Features features{};
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features.dynamicRendering = VK_TRUE;
+    features.synchronization2 = VK_TRUE;
 
     const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo info{};
@@ -364,6 +367,7 @@ private:
     std::optional<WindowSize> pending_resize_;
     bool minimized_ = false;
     DeviceInfo device_info_{};
+    GraphResourcePool graph_resources_;
     SceneRenderer scene_renderer_;
 };
 
@@ -476,8 +480,11 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
         return fail_initialize();
     }
+    if (!graph_resources_.create(physical_device_, device_, swapchain_.extent(), error)) {
+        return fail_initialize();
+    }
     if (!scene_renderer_.create(physical_device_, device_, queue_, queue_family_,
-                                swapchain_.format(), swapchain_.extent(), error)) {
+                                swapchain_.format(), graph_resources_.depth_format(), error)) {
         return fail_initialize();
     }
 
@@ -507,8 +514,10 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
     if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
         return false;
     }
-    return scene_renderer_.recreate_swapchain(physical_device_, device_, swapchain_.format(),
-                                              swapchain_.extent(), error);
+    if (!graph_resources_.recreate_swapchain(device_, swapchain_.extent(), error)) {
+        return false;
+    }
+    return scene_renderer_.recreate_swapchain(swapchain_.format(), error);
 }
 
 std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string& error) {
@@ -545,22 +554,45 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     }
 
     const VkExtent2D extent = swapchain_.extent();
+    constexpr VkPipelineStageFlags2 kColorStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    constexpr VkAccessFlags2 kColorAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    constexpr VkPipelineStageFlags2 kDepthStage =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    constexpr VkAccessFlags2 kDepthAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    constexpr std::uint32_t kColorImage = 0;
+    constexpr std::uint32_t kDepthImage = 1;
 
-    VkImageMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = swapchain_.images()[image_index];
-    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.subresourceRange.levelCount = 1;
-    barrier.subresourceRange.layerCount = 1;
-    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr,
-                         1, &barrier);
-    scene_renderer_.prepare_depth(command_buffer);
+    GraphImage color_image;
+    color_image.image = swapchain_.images()[image_index];
+    color_image.view = swapchain_.image_views()[image_index];
+    color_image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    color_image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    std::vector<GraphImage> images{color_image};
+    std::vector<ImageDesc> image_descs;
+    ImageDesc color_desc;
+    color_desc.name = "color";
+    color_desc.format = swapchain_.format();
+    color_desc.extent = extent;
+    color_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    color_desc.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    image_descs.push_back(color_desc);
+
+    const bool draws_scene = scene != nullptr;
+    if (draws_scene) {
+        images.push_back(graph_resources_.depth());
+        ImageDesc depth_desc;
+        depth_desc.name = "depth";
+        depth_desc.format = graph_resources_.depth_format();
+        depth_desc.extent = extent;
+        depth_desc.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        depth_desc.initial_layout = graph_resources_.depth().layout;
+        if (graph_resources_.depth_written()) {
+            depth_desc.initial_stage = kDepthStage;
+            depth_desc.initial_access = kDepthAccess;
+        }
+        image_descs.push_back(depth_desc);
+    }
 
     VkClearValue clear{};
     clear.color.float32[0] = kClearRed;
@@ -568,52 +600,76 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     clear.color.float32[2] = kClearBlue;
     clear.color.float32[3] = kClearAlpha;
 
-    VkRenderingAttachmentInfo color_attachment{};
-    color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color_attachment.imageView = swapchain_.image_views()[image_index];
-    color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    color_attachment.clearValue = clear;
+    GraphAttachment color_attachment;
+    color_attachment.image_index = kColorImage;
+    color_attachment.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color_attachment.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color_attachment.store = VK_ATTACHMENT_STORE_OP_STORE;
+    color_attachment.clear_value = clear;
 
-    VkRenderingAttachmentInfo depth_attachment{};
-    depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depth_attachment.imageView = scene_renderer_.depth_view();
-    depth_attachment.imageLayout = scene_renderer_.depth_layout();
-    depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depth_attachment.clearValue.depthStencil = {1.0F, 0};
+    PassDesc pass_desc;
+    GraphPass pass;
+    pass.color = color_attachment;
+    if (draws_scene) {
+        pass_desc.name = "opaque";
+        pass_desc.writes.push_back(
+            {kColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        pass_desc.writes.push_back(
+            {kDepthImage, graph_resources_.depth_layout(), kDepthStage, kDepthAccess});
 
-    VkRenderingInfo rendering{};
-    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    rendering.renderArea = {{0, 0}, extent};
-    rendering.layerCount = 1;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &color_attachment;
-    rendering.pDepthAttachment = &depth_attachment;
-    vkCmdBeginRendering(command_buffer, &rendering);
-
-    bool draw_failed = false;
-    if (scene != nullptr) {
-        draw_failed = !scene_renderer_.render(command_buffer, scene_id, *scene, current_frame_,
-                                              extent, error);
+        GraphAttachment depth_attachment;
+        depth_attachment.image_index = kDepthImage;
+        depth_attachment.layout = graph_resources_.depth_layout();
+        depth_attachment.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depth_attachment.store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth_attachment.clear_value.depthStencil = {1.0F, 0};
+        pass.depth = depth_attachment;
+        pass.record = [this, scene_id, scene, extent](VkCommandBuffer command_buffer,
+                                                      std::string& record_error) {
+            return scene_renderer_.render(command_buffer, scene_id, *scene, current_frame_, extent,
+                                          record_error);
+        };
+    } else {
+        pass_desc.name = "clear";
+        pass_desc.writes.push_back(
+            {kColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
     }
-    vkCmdEndRendering(command_buffer);
 
-    barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    barrier.dstAccessMask = 0;
-    vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
-                         &barrier);
+    const std::vector<PassDesc> pass_descs{pass_desc};
+    std::vector<GraphPass> graph_passes;
+    graph_passes.push_back(std::move(pass));
+
+    FramePlan plan;
+    if (!build_frame_plan(image_descs, pass_descs, plan, error)) {
+        return false;
+    }
+    if (!execute_frame_graph(command_buffer, plan, graph_passes, images, extent, error)) {
+        return false;
+    }
+    if (draws_scene) {
+        graph_resources_.record_depth_use(images[kDepthImage].layout);
+    }
+
+    // Presentation is outside the frame graph: the swapchain image leaves the
+    // graph in the last layout the plan gave it.
+    const PlannedBarrier present{
+        .image_index = kColorImage,
+        .old_layout = images[kColorImage].layout,
+        .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        .src_stage = kColorStage,
+        .src_access = kColorAccess,
+        .dst_stage = VK_PIPELINE_STAGE_2_NONE,
+        .dst_access = VK_ACCESS_2_NONE,
+    };
+    const std::array<PlannedBarrier, 1> present_barrier{present};
+    record_barriers(command_buffer, present_barrier, std::span<const GraphImage>(images).first(1));
 
     result = vkEndCommandBuffer(command_buffer);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkEndCommandBuffer", result);
         return false;
     }
-    return !draw_failed;
+    return true;
 }
 
 EngineStatus VulkanEngine::render_frame(std::string& error) {
@@ -784,6 +840,7 @@ void VulkanEngine::shutdown_impl() noexcept {
         vkDeviceWaitIdle(device_);
     }
     scene_renderer_.destroy(device_);
+    graph_resources_.destroy(device_);
     if (device_ != VK_NULL_HANDLE) {
         swapchain_.destroy(device_);
         for (std::size_t index = 0; index < kFramesInFlight; ++index) {

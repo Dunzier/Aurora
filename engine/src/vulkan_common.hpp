@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 
 namespace aurora::detail {
@@ -60,6 +61,20 @@ inline std::string vk_result_name(VkResult result) {
 
 inline std::string vk_failure(const char* operation, VkResult result) {
     return std::string(operation) + " failed: " + vk_result_name(result);
+}
+
+// The first memory type satisfying both masks, or max uint32_t when none does.
+inline std::uint32_t find_memory_type(VkPhysicalDevice physical_device, std::uint32_t type_bits,
+                                      VkMemoryPropertyFlags properties) {
+    VkPhysicalDeviceMemoryProperties memory_properties{};
+    vkGetPhysicalDeviceMemoryProperties(physical_device, &memory_properties);
+    for (std::uint32_t index = 0; index < memory_properties.memoryTypeCount; ++index) {
+        if ((type_bits & (1U << index)) != 0 &&
+            (memory_properties.memoryTypes[index].propertyFlags & properties) == properties) {
+            return index;
+        }
+    }
+    return std::numeric_limits<std::uint32_t>::max();
 }
 
 // "1.3.275" from a VK_MAKE_API_VERSION value.

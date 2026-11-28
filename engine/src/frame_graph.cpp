@@ -4,8 +4,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <queue>
 #include <vector>
+
+#include "vulkan_common.hpp"
 
 namespace aurora::detail {
 namespace {
@@ -192,9 +195,12 @@ bool plan_barriers(std::span<const ImageDesc> images, std::span<const PassDesc> 
             ImageState& state = states[use.image];
             const bool transition = state.layout != use.layout;
             const bool hazard = state.has_prior_use && (state.written || use.writes);
-            if (transition || hazard) {
+            // A persistent image may carry writes from an earlier submission.
+            // Synchronize the first use with them even when the layout matches.
+            const bool prior_submission_write = !state.has_prior_use && state.access != 0;
+            if (transition || hazard || prior_submission_write) {
                 PlannedBarrier barrier;
-                barrier.image = use.image;
+                barrier.image_index = use.image;
                 barrier.old_layout = state.layout;
                 barrier.new_layout = use.layout;
                 barrier.src_stage = state.stage;
@@ -234,6 +240,263 @@ bool build_frame_plan(std::span<const ImageDesc> images, std::span<const PassDes
         return false;
     }
     return true;
+}
+
+VkImageMemoryBarrier2 to_vulkan_barrier(const PlannedBarrier& planned,
+                                        const GraphImage& image) noexcept {
+    VkImageMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    barrier.srcStageMask = planned.src_stage;
+    barrier.srcAccessMask = planned.src_access;
+    barrier.dstStageMask = planned.dst_stage;
+    barrier.dstAccessMask = planned.dst_access;
+    barrier.oldLayout = planned.old_layout;
+    barrier.newLayout = planned.new_layout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image.image;
+    barrier.subresourceRange.aspectMask = image.aspect;
+    barrier.subresourceRange.baseMipLevel = 0;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.baseArrayLayer = 0;
+    barrier.subresourceRange.layerCount = 1;
+    return barrier;
+}
+
+void record_barriers(VkCommandBuffer command_buffer, std::span<const PlannedBarrier> barriers,
+                     std::span<const GraphImage> images) {
+    if (barriers.empty()) {
+        return;
+    }
+    std::vector<VkImageMemoryBarrier2> vulkan_barriers;
+    vulkan_barriers.reserve(barriers.size());
+    for (const PlannedBarrier& barrier : barriers) {
+        vulkan_barriers.push_back(to_vulkan_barrier(barrier, images[barrier.image_index]));
+    }
+
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.imageMemoryBarrierCount = static_cast<std::uint32_t>(vulkan_barriers.size());
+    dependency.pImageMemoryBarriers = vulkan_barriers.data();
+    vkCmdPipelineBarrier2(command_buffer, &dependency);
+}
+
+bool execute_frame_graph(VkCommandBuffer command_buffer, const FramePlan& plan,
+                         std::span<const GraphPass> passes, std::span<GraphImage> images,
+                         VkExtent2D extent, std::string& error) {
+    if (command_buffer == VK_NULL_HANDLE) {
+        error = "the frame graph executor requires a command buffer";
+        return false;
+    }
+
+    for (const PlannedPass& planned : plan.passes) {
+        if (planned.pass_index >= passes.size()) {
+            error = "the frame graph plan refers to an undeclared pass";
+            return false;
+        }
+        for (const PlannedBarrier& barrier : planned.barriers_before) {
+            if (barrier.image_index >= images.size()) {
+                error = "the frame graph plan refers to an undeclared image";
+                return false;
+            }
+        }
+        record_barriers(command_buffer, planned.barriers_before, images);
+        for (const PlannedBarrier& barrier : planned.barriers_before) {
+            images[barrier.image_index].layout = barrier.new_layout;
+        }
+
+        const GraphPass& pass = passes[planned.pass_index];
+        if (pass.color.has_value() && pass.color->image_index >= images.size()) {
+            error = "a frame graph pass refers to an undeclared color image";
+            return false;
+        }
+        if (pass.depth.has_value() && pass.depth->image_index >= images.size()) {
+            error = "a frame graph pass refers to an undeclared depth image";
+            return false;
+        }
+
+        VkRenderingAttachmentInfo color_attachment{};
+        if (pass.color.has_value()) {
+            color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_attachment.imageView = images[pass.color->image_index].view;
+            color_attachment.imageLayout = pass.color->layout;
+            color_attachment.loadOp = pass.color->load;
+            color_attachment.storeOp = pass.color->store;
+            color_attachment.clearValue = pass.color->clear_value;
+        }
+        VkRenderingAttachmentInfo depth_attachment{};
+        if (pass.depth.has_value()) {
+            depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            depth_attachment.imageView = images[pass.depth->image_index].view;
+            depth_attachment.imageLayout = pass.depth->layout;
+            depth_attachment.loadOp = pass.depth->load;
+            depth_attachment.storeOp = pass.depth->store;
+            depth_attachment.clearValue = pass.depth->clear_value;
+        }
+
+        const bool has_scope = pass.color.has_value() || pass.depth.has_value();
+        if (has_scope) {
+            VkRenderingInfo rendering{};
+            rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering.renderArea = {{0, 0}, extent};
+            rendering.layerCount = 1;
+            rendering.colorAttachmentCount = pass.color.has_value() ? 1 : 0;
+            rendering.pColorAttachments = pass.color.has_value() ? &color_attachment : nullptr;
+            rendering.pDepthAttachment = pass.depth.has_value() ? &depth_attachment : nullptr;
+            vkCmdBeginRendering(command_buffer, &rendering);
+        }
+
+        const bool recorded = !pass.record || pass.record(command_buffer, error);
+        if (has_scope) {
+            vkCmdEndRendering(command_buffer);
+        }
+        if (!recorded) {
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+
+VkImageAspectFlags depth_aspect(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_D24_UNORM_S8_UINT:
+        case VK_FORMAT_D32_SFLOAT_S8_UINT:
+        case VK_FORMAT_D16_UNORM_S8_UINT:
+            return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        default:
+            return VK_IMAGE_ASPECT_DEPTH_BIT;
+    }
+}
+
+}  // namespace
+
+bool GraphResourcePool::create(VkPhysicalDevice physical_device, VkDevice device, VkExtent2D extent,
+                               std::string& error) {
+    physical_device_ = physical_device;
+    return create_depth(device, extent, error);
+}
+
+bool GraphResourcePool::recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error) {
+    destroy_depth(device);
+    return create_depth(device, extent, error);
+}
+
+void GraphResourcePool::destroy(VkDevice device) noexcept {
+    destroy_depth(device);
+    physical_device_ = VK_NULL_HANDLE;
+    depth_format_ = VK_FORMAT_UNDEFINED;
+}
+
+VkImageLayout GraphResourcePool::depth_layout() const noexcept {
+    return (depth_.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0
+               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+               : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+}
+
+bool GraphResourcePool::create_depth(VkDevice device, VkExtent2D extent, std::string& error) {
+    if (extent.width == 0 || extent.height == 0) {
+        error = "cannot create a depth image for an empty extent";
+        return false;
+    }
+    if (depth_format_ == VK_FORMAT_UNDEFINED) {
+        const VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
+                                       VK_FORMAT_D16_UNORM};
+        for (VkFormat candidate : candidates) {
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(physical_device_, candidate, &properties);
+            if ((properties.optimalTilingFeatures &
+                 VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+                depth_format_ = candidate;
+                break;
+            }
+        }
+        if (depth_format_ == VK_FORMAT_UNDEFINED) {
+            error = "no supported depth attachment format was found";
+            return false;
+        }
+    }
+
+    VkImageCreateInfo image_info{};
+    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image_info.imageType = VK_IMAGE_TYPE_2D;
+    image_info.format = depth_format_;
+    image_info.extent = {extent.width, extent.height, 1};
+    image_info.mipLevels = 1;
+    image_info.arrayLayers = 1;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkResult result = vkCreateImage(device, &image_info, nullptr, &depth_.image);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateImage", result);
+        return false;
+    }
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device, depth_.image, &requirements);
+    const std::uint32_t memory_type = find_memory_type(
+        physical_device_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
+        error = "no device-local memory type for the depth image";
+        destroy_depth(device);
+        return false;
+    }
+    VkMemoryAllocateInfo allocation{};
+    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = memory_type;
+    result = vkAllocateMemory(device, &allocation, nullptr, &depth_memory_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkAllocateMemory", result);
+        destroy_depth(device);
+        return false;
+    }
+    result = vkBindImageMemory(device, depth_.image, depth_memory_, 0);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkBindImageMemory", result);
+        destroy_depth(device);
+        return false;
+    }
+
+    VkImageViewCreateInfo view_info{};
+    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_info.image = depth_.image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = depth_format_;
+    view_info.subresourceRange.aspectMask = depth_aspect(depth_format_);
+    view_info.subresourceRange.levelCount = 1;
+    view_info.subresourceRange.layerCount = 1;
+    result = vkCreateImageView(device, &view_info, nullptr, &depth_.view);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateImageView", result);
+        destroy_depth(device);
+        return false;
+    }
+    depth_.aspect = depth_aspect(depth_format_);
+    depth_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    depth_written_ = false;
+    return true;
+}
+
+void GraphResourcePool::destroy_depth(VkDevice device) noexcept {
+    if (device != VK_NULL_HANDLE) {
+        if (depth_.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device, depth_.view, nullptr);
+        }
+        if (depth_.image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, depth_.image, nullptr);
+        }
+        if (depth_memory_ != VK_NULL_HANDLE) {
+            vkFreeMemory(device, depth_memory_, nullptr);
+        }
+    }
+    depth_ = GraphImage{};
+    depth_memory_ = VK_NULL_HANDLE;
+    depth_written_ = false;
 }
 
 }  // namespace aurora::detail

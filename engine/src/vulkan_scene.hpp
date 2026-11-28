@@ -14,8 +14,9 @@
 namespace aurora::detail {
 
 // Owns the Vulkan objects for the unlit base-colour scene path: the graphics
-// pipelines, frame uniform buffers, descriptor layouts and pool, the depth
-// buffer, and every scene's uploaded vertex/index buffers and sRGB textures.
+// pipelines, frame uniform buffers, descriptor layouts and pool, and every
+// scene's uploaded vertex/index buffers and sRGB textures. The frame graph
+// pool owns the depth image the pipelines render against.
 //
 // Callers make the device idle before destroying or recreating the swapchain
 // and before releasing a scene, matching the engine's resource-ownership rule.
@@ -29,18 +30,16 @@ public:
     ~SceneRenderer() = default;
 
     [[nodiscard]] bool create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
-                              std::uint32_t queue_family, VkFormat color_format, VkExtent2D extent,
-                              std::string& error);
+                              std::uint32_t queue_family, VkFormat color_format,
+                              VkFormat depth_format, std::string& error);
 
     // Releases everything. The device must be idle. Safe before create and
     // safe to call more than once.
     void destroy(VkDevice device) noexcept;
 
-    // Recreates the depth buffer for a new swapchain extent and, when the
-    // surface format changed, the pipelines. The device must be idle.
-    [[nodiscard]] bool recreate_swapchain(VkPhysicalDevice physical_device, VkDevice device,
-                                          VkFormat color_format, VkExtent2D extent,
-                                          std::string& error);
+    // Recreates the pipelines when the surface format changed. The device must
+    // be idle.
+    [[nodiscard]] bool recreate_swapchain(VkFormat color_format, std::string& error);
 
     // Uploads a scene's meshes and textures. Replaces any resources already
     // associated with the same scene ID.
@@ -49,16 +48,6 @@ public:
 
     void release_scene(std::uint64_t scene_id) noexcept;
     void release_all_scenes() noexcept;
-
-    [[nodiscard]] VkImageView depth_view() const noexcept {
-        return depth_view_;
-    }
-
-    [[nodiscard]] VkImageLayout depth_layout() const noexcept;
-
-    // Transitions the depth image to the attachment layout used by the
-    // dynamic-rendering scope. Call before vkCmdBeginRendering.
-    void prepare_depth(VkCommandBuffer command_buffer) noexcept;
 
     // Records the scene's draws into an already-open dynamic-rendering scope.
     // A scene without a usable active camera records nothing.
@@ -102,13 +91,8 @@ private:
     [[nodiscard]] bool create_frame_uniforms(std::string& error);
     [[nodiscard]] bool create_pipelines(std::string& error);
     void destroy_pipelines() noexcept;
-    [[nodiscard]] bool create_depth(VkPhysicalDevice physical_device, VkDevice device,
-                                    VkExtent2D extent, std::string& error);
-    void destroy_depth(VkDevice device) noexcept;
     [[nodiscard]] bool create_default_texture(std::string& error);
 
-    [[nodiscard]] std::uint32_t find_memory_type(std::uint32_t type_bits,
-                                                 VkMemoryPropertyFlags properties) const;
     [[nodiscard]] bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                      VkMemoryPropertyFlags properties, Buffer& buffer,
                                      std::string& error);
@@ -142,10 +126,6 @@ private:
     VkPipeline no_cull_pipeline_ = VK_NULL_HANDLE;
     VkFormat color_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
-    VkImage depth_image_ = VK_NULL_HANDLE;
-    VkDeviceMemory depth_memory_ = VK_NULL_HANDLE;
-    VkImageView depth_view_ = VK_NULL_HANDLE;
-    VkExtent2D extent_{};
 
     GpuTexture default_texture_;
     std::unordered_map<std::uint64_t, GpuScene> scenes_;

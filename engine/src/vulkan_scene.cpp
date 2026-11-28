@@ -72,17 +72,6 @@ void buffer_barrier(VkCommandBuffer command_buffer, VkBuffer buffer, VkAccessFla
                          &barrier, 0, nullptr);
 }
 
-VkImageAspectFlags depth_aspect(VkFormat format) {
-    switch (format) {
-        case VK_FORMAT_D24_UNORM_S8_UINT:
-        case VK_FORMAT_D32_SFLOAT_S8_UINT:
-        case VK_FORMAT_D16_UNORM_S8_UINT:
-            return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-        default:
-            return VK_IMAGE_ASPECT_DEPTH_BIT;
-    }
-}
-
 VkSamplerAddressMode address_mode(aurora::asset::WrapMode mode) {
     switch (mode) {
         case aurora::asset::WrapMode::ClampToEdge:
@@ -106,28 +95,15 @@ VkSamplerMipmapMode mipmap_mode(aurora::asset::MipmapMode mode) {
 
 }  // namespace
 
-std::uint32_t SceneRenderer::find_memory_type(std::uint32_t type_bits,
-                                              VkMemoryPropertyFlags properties) const {
-    VkPhysicalDeviceMemoryProperties memory_properties{};
-    vkGetPhysicalDeviceMemoryProperties(physical_device_, &memory_properties);
-    for (std::uint32_t index = 0; index < memory_properties.memoryTypeCount; ++index) {
-        if ((type_bits & (1U << index)) != 0 &&
-            (memory_properties.memoryTypes[index].propertyFlags & properties) == properties) {
-            return index;
-        }
-    }
-    return std::numeric_limits<std::uint32_t>::max();
-}
-
 bool SceneRenderer::create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
-                           std::uint32_t queue_family, VkFormat color_format, VkExtent2D extent,
+                           std::uint32_t queue_family, VkFormat color_format, VkFormat depth_format,
                            std::string& error) {
     physical_device_ = physical_device;
     device_ = device;
     queue_ = queue;
     queue_family_ = queue_family;
     color_format_ = color_format;
-    extent_ = extent;
+    depth_format_ = depth_format;
 
     if (!create_descriptor_layouts(error)) {
         return false;
@@ -136,9 +112,6 @@ bool SceneRenderer::create(VkPhysicalDevice physical_device, VkDevice device, Vk
         return false;
     }
     if (!create_frame_uniforms(error)) {
-        return false;
-    }
-    if (!create_depth(physical_device, device, extent, error)) {
         return false;
     }
     if (!create_pipelines(error)) {
@@ -286,127 +259,6 @@ bool SceneRenderer::create_frame_uniforms(std::string& error) {
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     }
     return true;
-}
-
-bool SceneRenderer::create_depth(VkPhysicalDevice physical_device, VkDevice device,
-                                 VkExtent2D extent, std::string& error) {
-    if (extent.width == 0 || extent.height == 0) {
-        error = "cannot create a depth buffer for an empty extent";
-        return false;
-    }
-    if (depth_format_ == VK_FORMAT_UNDEFINED) {
-        const VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
-                                       VK_FORMAT_D16_UNORM};
-        for (VkFormat candidate : candidates) {
-            VkFormatProperties properties{};
-            vkGetPhysicalDeviceFormatProperties(physical_device, candidate, &properties);
-            if ((properties.optimalTilingFeatures &
-                 VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
-                depth_format_ = candidate;
-                break;
-            }
-        }
-        if (depth_format_ == VK_FORMAT_UNDEFINED) {
-            error = "no supported depth attachment format was found";
-            return false;
-        }
-    }
-
-    VkImageCreateInfo image_info{};
-    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    image_info.imageType = VK_IMAGE_TYPE_2D;
-    image_info.format = depth_format_;
-    image_info.extent = {extent.width, extent.height, 1};
-    image_info.mipLevels = 1;
-    image_info.arrayLayers = 1;
-    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkResult result = vkCreateImage(device, &image_info, nullptr, &depth_image_);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkCreateImage", result);
-        return false;
-    }
-
-    VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(device, depth_image_, &requirements);
-    const std::uint32_t memory_type =
-        find_memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
-        error = "no device-local memory type for the depth buffer";
-        destroy_depth(device);
-        return false;
-    }
-    VkMemoryAllocateInfo allocation{};
-    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocation.allocationSize = requirements.size;
-    allocation.memoryTypeIndex = memory_type;
-    result = vkAllocateMemory(device, &allocation, nullptr, &depth_memory_);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkAllocateMemory", result);
-        destroy_depth(device);
-        return false;
-    }
-    result = vkBindImageMemory(device, depth_image_, depth_memory_, 0);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkBindImageMemory", result);
-        destroy_depth(device);
-        return false;
-    }
-
-    VkImageViewCreateInfo view_info{};
-    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    view_info.image = depth_image_;
-    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view_info.format = depth_format_;
-    view_info.subresourceRange.aspectMask = depth_aspect(depth_format_);
-    view_info.subresourceRange.levelCount = 1;
-    view_info.subresourceRange.layerCount = 1;
-    result = vkCreateImageView(device, &view_info, nullptr, &depth_view_);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkCreateImageView", result);
-        destroy_depth(device);
-        return false;
-    }
-    extent_ = extent;
-    return true;
-}
-
-VkImageLayout SceneRenderer::depth_layout() const noexcept {
-    return (depth_aspect(depth_format_) & VK_IMAGE_ASPECT_STENCIL_BIT) != 0
-               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-               : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-}
-
-void SceneRenderer::prepare_depth(VkCommandBuffer command_buffer) noexcept {
-    if (depth_image_ == VK_NULL_HANDLE) {
-        return;
-    }
-    transition_image(
-        command_buffer, depth_image_, VK_IMAGE_LAYOUT_UNDEFINED, depth_layout(),
-        depth_aspect(depth_format_), 0, 1, 0,
-        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
-}
-
-void SceneRenderer::destroy_depth(VkDevice device) noexcept {
-    if (device != VK_NULL_HANDLE) {
-        if (depth_view_ != VK_NULL_HANDLE) {
-            vkDestroyImageView(device, depth_view_, nullptr);
-        }
-        if (depth_image_ != VK_NULL_HANDLE) {
-            vkDestroyImage(device, depth_image_, nullptr);
-        }
-        if (depth_memory_ != VK_NULL_HANDLE) {
-            vkFreeMemory(device, depth_memory_, nullptr);
-        }
-    }
-    depth_view_ = VK_NULL_HANDLE;
-    depth_image_ = VK_NULL_HANDLE;
-    depth_memory_ = VK_NULL_HANDLE;
 }
 
 bool SceneRenderer::create_pipelines(std::string& error) {
@@ -593,7 +445,8 @@ bool SceneRenderer::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
 
     VkMemoryRequirements requirements{};
     vkGetBufferMemoryRequirements(device_, buffer.buffer, &requirements);
-    const std::uint32_t memory_type = find_memory_type(requirements.memoryTypeBits, properties);
+    const std::uint32_t memory_type =
+        find_memory_type(physical_device_, requirements.memoryTypeBits, properties);
     if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
         error = "no suitable memory type for a scene buffer";
         vkDestroyBuffer(device_, buffer.buffer, nullptr);
@@ -790,8 +643,8 @@ bool SceneRenderer::create_texture(const asset::Image& image, const asset::Sampl
     }
     VkMemoryRequirements requirements{};
     vkGetImageMemoryRequirements(device_, texture.image, &requirements);
-    const std::uint32_t memory_type =
-        find_memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    const std::uint32_t memory_type = find_memory_type(
+        physical_device_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
         error = "no device-local memory type for a texture";
         destroy_texture(texture);
@@ -1100,15 +953,7 @@ void SceneRenderer::release_all_scenes() noexcept {
     scenes_.clear();
 }
 
-bool SceneRenderer::recreate_swapchain(VkPhysicalDevice physical_device, VkDevice device,
-                                       VkFormat color_format, VkExtent2D extent,
-                                       std::string& error) {
-    physical_device_ = physical_device;
-    device_ = device;
-    destroy_depth(device);
-    if (!create_depth(physical_device, device, extent, error)) {
-        return false;
-    }
+bool SceneRenderer::recreate_swapchain(VkFormat color_format, std::string& error) {
     if (color_format != color_format_ || cull_pipeline_ == VK_NULL_HANDLE ||
         no_cull_pipeline_ == VK_NULL_HANDLE) {
         destroy_pipelines();
@@ -1281,7 +1126,6 @@ void SceneRenderer::destroy(VkDevice device) noexcept {
         if (command_pool_ != VK_NULL_HANDLE) {
             vkDestroyCommandPool(device, command_pool_, nullptr);
         }
-        destroy_depth(device);
     }
     default_texture_ = GpuTexture{};
     frame_uniforms_ = {};
@@ -1294,7 +1138,6 @@ void SceneRenderer::destroy(VkDevice device) noexcept {
     command_buffer_ = VK_NULL_HANDLE;
     depth_format_ = VK_FORMAT_UNDEFINED;
     color_format_ = VK_FORMAT_UNDEFINED;
-    extent_ = {};
     physical_device_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;

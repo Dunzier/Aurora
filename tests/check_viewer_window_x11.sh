@@ -70,7 +70,8 @@ if [ "$status" -ne 0 ]; then
     excerpt
     exit 1
 fi
-if grep -qE "Validation Error|VUID-" "$stderr_path"; then
+# The validation layer prints to stdout by default, so check both streams.
+if grep -qE "Validation Error|VUID-" "$stdout_path" "$stderr_path"; then
     echo "Viewer produced validation errors:" >&2
     excerpt
     exit 1

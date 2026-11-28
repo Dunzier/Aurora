@@ -49,16 +49,29 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
         XFree(title);
     }
 
-    // A zero-size ConfigureNotify stands in for a window with no drawable
-    // area; the backend reports it like any other resize.
-    XEvent synthetic{};
-    synthetic.type = ConfigureNotify;
-    synthetic.xconfigure.display = display;
-    synthetic.xconfigure.event = xwindow;
-    synthetic.xconfigure.window = xwindow;
-    synthetic.xconfigure.width = 0;
-    synthetic.xconfigure.height = 0;
-    CHECK(XSendEvent(display, xwindow, False, StructureNotifyMask, &synthetic) != 0);
+    // A window manager iconifies by unmapping the window and restores it by
+    // mapping it again. The backend reports the zero size while unmapped and
+    // the size the window comes back with. Mapping goes through the window
+    // manager, so wait until the window is actually viewable before unmapping.
+    const auto wait_viewable = [display, xwindow] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            XWindowAttributes attributes{};
+            if (XGetWindowAttributes(display, xwindow, &attributes) != 0 &&
+                attributes.map_state == IsViewable) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+
+    CHECK(XMapWindow(display, xwindow) != 0);
+    XSync(display, False);
+    CHECK(wait_viewable());
+    CHECK(window->pump_events());
+
+    CHECK(XUnmapWindow(display, xwindow) != 0);
     XSync(display, False);
 
     bool saw_zero = false;
@@ -71,6 +84,24 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     CHECK(saw_zero);
+
+    CHECK(XMapWindow(display, xwindow) != 0);
+    XSync(display, False);
+    CHECK(wait_viewable());
+
+    const aurora::WindowSize restored{320, 240};
+    const auto restore_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((resizes.empty() || resizes.back() != restored) &&
+           std::chrono::steady_clock::now() < restore_deadline) {
+        if (!window->pump_events()) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(!resizes.empty());
+    if (!resizes.empty()) {
+        CHECK(resizes.back() == restored);
+    }
 
     // A window manager can satisfy a resize request asynchronously, on its own
     // connection, so wait for the backend to report the requested size rather

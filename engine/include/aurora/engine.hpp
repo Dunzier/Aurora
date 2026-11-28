@@ -56,7 +56,8 @@ struct EngineDesc {
 // shutdown. initialize, render_frame, and resize return a status and fill
 // `error` with a human-readable message on failure. shutdown is idempotent, so
 // hosts may call it after a failed initialize and more than once on the normal
-// path.
+// path. After shutdown the engine may be initialized again, which creates
+// fresh Vulkan objects for the same or a different window.
 //
 // Vulkan types never appear in this interface.
 class Engine {
@@ -84,7 +85,7 @@ public:
     // Tells the engine that the window's client area changed size. A zero size
     // means the window is minimized: the engine pauses rendering until a
     // non-zero size arrives, then recreates the swapchain before the next
-    // frame.
+    // frame. A negative dimension is invalid and returns InvalidArgument.
     [[nodiscard]] virtual EngineStatus resize(WindowSize size, std::string& error) = 0;
 
     // Releases every Vulkan object. Safe before initialize and safe to call

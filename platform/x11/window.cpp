@@ -82,6 +82,7 @@ private:
     bool create_native(const WindowDesc& desc, std::string& error);
     void apply_title(const std::string& title);
     void report_size(WindowSize size);
+    [[nodiscard]] WindowSize current_size() const;
 
     Display* display_ = nullptr;
     ::Window window_ = 0;
@@ -169,6 +170,19 @@ bool X11Window::pump_events() {
             case ConfigureNotify:
                 report_size({event.xconfigure.width, event.xconfigure.height});
                 break;
+            case MapNotify:
+                // Restoring (or first mapping) the window makes it drawable
+                // again; report the size it comes back with.
+                if (window_ != 0) {
+                    report_size(current_size());
+                }
+                break;
+            case UnmapNotify:
+                // Window managers iconify by unmapping the window, which
+                // leaves no drawable area; report the zero size a minimize
+                // reports on Win32.
+                report_size({0, 0});
+                break;
             case ClientMessage:
                 if (event.xclient.message_type == wm_protocols_ &&
                     static_cast<Atom>(event.xclient.data.l[0]) == wm_delete_window_) {
@@ -225,6 +239,14 @@ void X11Window::close() {
         XCloseDisplay(display_);
         display_ = nullptr;
     }
+}
+
+WindowSize X11Window::current_size() const {
+    XWindowAttributes attributes{};
+    if (XGetWindowAttributes(display_, window_, &attributes) != 0) {
+        return {attributes.width, attributes.height};
+    }
+    return size_;
 }
 
 void X11Window::report_size(WindowSize size) {

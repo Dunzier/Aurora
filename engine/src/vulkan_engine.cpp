@@ -335,7 +335,10 @@ private:
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
     [[nodiscard]] bool recreate_swapchain(std::string& error);
-    [[nodiscard]] std::optional<EngineStatus> recreate_swapchain_for_frame(std::string& error);
+    // Makes sure a drawable swapchain exists before a frame. Returns nullopt
+    // when the frame may proceed, Ok when the surface has no drawable area
+    // (the frame pauses), or VulkanError when recreation failed.
+    [[nodiscard]] std::optional<EngineStatus> ensure_swapchain_for_frame(std::string& error);
     [[nodiscard]] bool record_clear_command(std::uint32_t image_index, std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
@@ -502,7 +505,7 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
     return swapchain_.create(physical_device_, device_, surface_, window_size_, error);
 }
 
-std::optional<EngineStatus> VulkanEngine::recreate_swapchain_for_frame(std::string& error) {
+std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string& error) {
     if (!surface_has_drawable_area(physical_device_, surface_, window_size_)) {
         return EngineStatus::Ok;
     }
@@ -602,11 +605,20 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
 
     if (pending_resize_.has_value()) {
         window_size_ = *pending_resize_;
-        if (const std::optional<EngineStatus> status = recreate_swapchain_for_frame(error)) {
+        if (const std::optional<EngineStatus> status = ensure_swapchain_for_frame(error)) {
             // Without a drawable area the resize stays pending for a later frame.
             return *status;
         }
         pending_resize_.reset();
+    }
+
+    // A failed out-of-date or suboptimal recovery leaves no swapchain behind.
+    // Rebuild it before acquiring instead of passing VK_NULL_HANDLE to Vulkan,
+    // and stay paused while the surface has no drawable area.
+    if (swapchain_.handle() == VK_NULL_HANDLE) {
+        if (const std::optional<EngineStatus> status = ensure_swapchain_for_frame(error)) {
+            return *status;
+        }
     }
 
     VkFence fence = in_flight_fences_[current_frame_];
@@ -623,7 +635,7 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         // The surface changed underneath the swapchain; rebuild it and let the
         // caller try again next frame. Without a drawable area there is nothing
         // to rebuild until the window is restored.
-        if (const std::optional<EngineStatus> status = recreate_swapchain_for_frame(error)) {
+        if (const std::optional<EngineStatus> status = ensure_swapchain_for_frame(error)) {
             return *status;
         }
         return EngineStatus::Ok;
@@ -685,7 +697,7 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         return EngineStatus::VulkanError;
     }
     if (acquire_suboptimal || present_needs_recreate) {
-        if (const std::optional<EngineStatus> status = recreate_swapchain_for_frame(error)) {
+        if (const std::optional<EngineStatus> status = ensure_swapchain_for_frame(error)) {
             return *status;
         }
     }
@@ -697,6 +709,12 @@ EngineStatus VulkanEngine::resize(WindowSize size, std::string& error) {
     if (!initialized_) {
         error = "resize requires initialize";
         return EngineStatus::NotInitialized;
+    }
+    // Zero in either dimension means the window has no drawable area, but a
+    // negative dimension is not a size the platform can report.
+    if (size.width < 0 || size.height < 0) {
+        error = "window size must not be negative";
+        return EngineStatus::InvalidArgument;
     }
     if (is_minimized(size)) {
         minimized_ = true;

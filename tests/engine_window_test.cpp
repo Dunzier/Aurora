@@ -92,6 +92,11 @@ AURORA_TEST(engine_skips_frames_while_the_window_is_minimized) {
     CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
     CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
 
+    // A negative dimension is invalid host input, not a minimized window.
+    error.clear();
+    CHECK(engine->resize({-1, 480}, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
     CHECK(engine->resize({0, 0}, error) == aurora::EngineStatus::Ok);
     CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
     CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);

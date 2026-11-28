@@ -129,7 +129,7 @@ try {
         throw "The Viewer window '$titlePrefix - <device>' did not appear"
     }
 
-    $SWP_NOMOVE = 0x2; $SWP_NOZORDER = 0x4; $SWP_NOACTIVATE = 0x10
+    $SWP_NOSIZE = 0x1; $SWP_NOMOVE = 0x2; $SWP_NOZORDER = 0x4; $SWP_NOACTIVATE = 0x10
     $SW_MINIMIZE = 6; $SW_RESTORE = 9
     if (-not [AuroraWindowProbe]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 900, 600,
             $SWP_NOMOVE -bor $SWP_NOZORDER -bor $SWP_NOACTIVATE)) {
@@ -142,14 +142,24 @@ try {
     $expectedResize = "window resized to $($rect.Right)x$($rect.Bottom)"
     Assert-Cleared $hwnd
 
-    # Minimize and restore; the Viewer pauses while minimized and recreates
-    # the swapchain after the restore. ShowWindow's return value reports the
-    # previous visibility, so only the follow-up state is asserted.
-    [AuroraWindowProbe]::ShowWindow($hwnd, $SW_MINIMIZE) | Out-Null
-    Start-Sleep -Milliseconds 500
-    [AuroraWindowProbe]::ShowWindow($hwnd, $SW_RESTORE) | Out-Null
-    Start-Sleep -Milliseconds 500
+    # Moving a presented window must not disturb its surface.
+    if (-not [AuroraWindowProbe]::SetWindowPos($hwnd, [IntPtr]::Zero, 40, 40, 0, 0,
+            $SWP_NOSIZE -bor $SWP_NOZORDER -bor $SWP_NOACTIVATE)) {
+        throw "SetWindowPos move failed"
+    }
+    Start-Sleep -Milliseconds 200
     Assert-Cleared $hwnd
+
+    # Minimize and restore repeatedly; the Viewer pauses while minimized and
+    # recreates the swapchain after each restore. ShowWindow's return value
+    # reports the previous visibility, so only the follow-up state is asserted.
+    for ($cycle = 0; $cycle -lt 2; $cycle++) {
+        [AuroraWindowProbe]::ShowWindow($hwnd, $SW_MINIMIZE) | Out-Null
+        Start-Sleep -Milliseconds 400
+        [AuroraWindowProbe]::ShowWindow($hwnd, $SW_RESTORE) | Out-Null
+        Start-Sleep -Milliseconds 400
+        Assert-Cleared $hwnd
+    }
 
     if (-not [AuroraWindowProbe]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
         throw "PostMessage(WM_CLOSE) failed"
@@ -159,9 +169,11 @@ try {
     $exitCode = (Get-Content $exitPath -Raw).Trim()
     if ($exitCode -ne "0") { throw "The Viewer exited with code $exitCode" }
 
-    $stderr = Get-Content $stderrPath -Raw -ErrorAction SilentlyContinue
-    if ($stderr -and $stderr -match "Validation Error|VUID-") {
-        throw "The Viewer produced validation errors: $stderr"
+    # The validation layer prints to stdout by default, so check both streams.
+    $captured = (Get-Content $stdoutPath -Raw -ErrorAction SilentlyContinue) +
+                (Get-Content $stderrPath -Raw -ErrorAction SilentlyContinue)
+    if ($captured -match "Validation Error|VUID-") {
+        throw "The Viewer produced validation errors: $($Matches[0])"
     }
 
     $stdout = Get-Content $stdoutPath -Raw

@@ -15,10 +15,13 @@ enum class NativeWindowKind {
 
 // A native window handle the host application can hand to the engine: an HWND
 // on Win32 and an X11 Window on Linux. The engine interprets `value` according
-// to `kind`.
+// to `kind`; `connection` is the platform connection the window belongs to (an
+// X11 Display*), unused on Win32. The host must keep the window and its
+// connection alive until the engine is shut down.
 struct NativeWindowHandle {
     NativeWindowKind kind = NativeWindowKind::Win32;
     std::uintptr_t value = 0;
+    std::uintptr_t connection = 0;
 };
 
 // Client-area size in pixels.
@@ -43,6 +46,8 @@ struct WindowDesc {
 
 // An operating-system window owned by the host application. The platform
 // backend is chosen at build time; application code only sees this interface.
+// A Window is single-threaded: pump its events and drive its engine from the
+// thread that owns the platform connection.
 class Window {
 public:
     using ResizeCallback = std::function<void(WindowSize)>;

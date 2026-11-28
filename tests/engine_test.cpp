@@ -45,7 +45,7 @@ AURORA_TEST(engine_initialize_rejects_a_window_from_another_platform) {
 }
 
 #if defined(__linux__)
-AURORA_TEST(engine_initialize_reports_the_x11_surface_as_unimplemented) {
+AURORA_TEST(engine_initialize_rejects_an_x11_handle_without_a_display_connection) {
     std::string error;
     const auto engine = aurora::Engine::create(error);
     CHECK(engine != nullptr);
@@ -56,7 +56,7 @@ AURORA_TEST(engine_initialize_reports_the_x11_surface_as_unimplemented) {
     const aurora::EngineStatus status = engine->initialize(
         {.window = {.kind = aurora::NativeWindowKind::X11, .value = 1}, .size = {320, 240}}, error);
 
-    CHECK(status == aurora::EngineStatus::UnsupportedPlatform);
+    CHECK(status == aurora::EngineStatus::InvalidArgument);
     CHECK(!error.empty());
     CHECK(engine->device().name.empty());
     engine->shutdown();

@@ -43,7 +43,8 @@ struct DeviceInfo {
 };
 
 // Everything the engine needs to initialize: the host-owned window to render
-// into and its current client-area size.
+// into and its current client-area size. The window and its platform
+// connection must stay valid until shutdown.
 struct EngineDesc {
     NativeWindowHandle window;
     WindowSize size;
@@ -58,6 +59,9 @@ struct EngineDesc {
 // hosts may call it after a failed initialize and more than once on the normal
 // path. After shutdown the engine may be initialized again, which creates
 // fresh Vulkan objects for the same or a different window.
+//
+// The engine is single-threaded: call its functions from the thread that owns
+// the window's platform connection.
 //
 // Vulkan types never appear in this interface.
 class Engine {

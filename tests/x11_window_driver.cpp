@@ -11,6 +11,7 @@
 #include <thread>
 
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 
 #include "x11_test_utils.hpp"
 
@@ -22,6 +23,7 @@ constexpr int kResizeWidth = 900;
 constexpr int kResizeHeight = 600;
 constexpr auto kWindowTimeout = 10s;
 constexpr auto kResizeTimeout = 5s;
+constexpr auto kSettleTime = 300ms;
 constexpr auto kPollInterval = 100ms;
 constexpr auto kResizePollInterval = 50ms;
 
@@ -90,6 +92,77 @@ bool wait_for_size(Display* display, ::Window window, int width, int height) {
     return false;
 }
 
+int channel(unsigned long pixel, unsigned long mask) {
+    if (mask == 0) {
+        return 0;
+    }
+    int shift = 0;
+    while ((mask & (1UL << shift)) == 0) {
+        ++shift;
+    }
+    const unsigned long range = mask >> shift;
+    return static_cast<int>(((pixel & mask) >> shift) * 255UL / range);
+}
+
+bool channel_near(int actual, int expected) {
+    constexpr int kTolerance = 6;
+    const int difference = actual > expected ? actual - expected : expected - actual;
+    return difference <= kTolerance;
+}
+
+// The engine clears to linear (0.05, 0.07, 0.13). An SRGB swapchain presents
+// that as approximately RGB(63, 75, 101); a surface without an SRGB format
+// shows the raw values. Accept either encoding.
+bool is_clear_colour(int red, int green, int blue) {
+    const bool srgb = channel_near(red, 63) && channel_near(green, 75) && channel_near(blue, 101);
+    const bool linear = channel_near(red, 13) && channel_near(green, 18) && channel_near(blue, 33);
+    return srgb || linear;
+}
+
+bool window_shows_clear_colour(Display* display, ::Window window, int& red, int& green, int& blue) {
+    XWindowAttributes attributes{};
+    if (XGetWindowAttributes(display, window, &attributes) == 0 || attributes.width <= 0 ||
+        attributes.height <= 0) {
+        return false;
+    }
+    XImage* image = XGetImage(display, window, 0, 0, static_cast<unsigned int>(attributes.width),
+                              static_cast<unsigned int>(attributes.height), AllPlanes, ZPixmap);
+    if (image == nullptr) {
+        return false;
+    }
+
+    // Sample across the drawable area; a window that was never presented or
+    // shows a stale frame fails here.
+    const int xs[] = {attributes.width / 4, attributes.width / 2, 3 * attributes.width / 4};
+    const int ys[] = {attributes.height / 2, attributes.height / 2, attributes.height / 2};
+    bool cleared = true;
+    for (int index = 0; index < 3 && cleared; ++index) {
+        const unsigned long pixel = XGetPixel(image, xs[index], ys[index]);
+        red = channel(pixel, image->red_mask);
+        green = channel(pixel, image->green_mask);
+        blue = channel(pixel, image->blue_mask);
+        cleared = is_clear_colour(red, green, blue);
+    }
+    XDestroyImage(image);
+    return cleared;
+}
+
+bool wait_for_clear(Display* display, ::Window window) {
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+    const auto deadline = std::chrono::steady_clock::now() + kResizeTimeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (window_shows_clear_colour(display, window, red, green, blue)) {
+            return true;
+        }
+        std::this_thread::sleep_for(kResizePollInterval);
+    }
+    std::fprintf(stderr, "window did not show the clear colour (last sample %d,%d,%d)\n", red,
+                 green, blue);
+    return false;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -115,16 +188,22 @@ int main(int argc, char** argv) {
         if (!wait_for_size(display, window, kResizeWidth, kResizeHeight)) {
             std::fprintf(stderr, "window did not resize to %dx%d\n", kResizeWidth, kResizeHeight);
         } else {
-            std::ofstream geometry(argv[2]);
-            geometry << kResizeWidth << 'x' << kResizeHeight << '\n';
-            geometry.close();
-            if (!geometry) {
-                std::fprintf(stderr, "cannot write '%s'\n", argv[2]);
-            } else if (!send_delete_window(display, window)) {
-                std::fprintf(stderr, "XSendEvent(WM_DELETE_WINDOW) failed\n");
-            } else {
-                XSync(display, False);
-                exit_code = 0;
+            // Let the Viewer apply the resize and present frames at the new
+            // size before sampling and asking it to close.
+            std::this_thread::sleep_for(kSettleTime);
+            const bool cleared = wait_for_clear(display, window);
+            if (cleared) {
+                std::ofstream geometry(argv[2]);
+                geometry << kResizeWidth << 'x' << kResizeHeight << '\n';
+                geometry.close();
+                if (!geometry) {
+                    std::fprintf(stderr, "cannot write '%s'\n", argv[2]);
+                } else if (!send_delete_window(display, window)) {
+                    std::fprintf(stderr, "XSendEvent(WM_DELETE_WINDOW) failed\n");
+                } else {
+                    XSync(display, False);
+                    exit_code = 0;
+                }
             }
         }
     }

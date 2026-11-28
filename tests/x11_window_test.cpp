@@ -25,6 +25,7 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
     const aurora::NativeWindowHandle handle = window->native_handle();
     CHECK(handle.kind == aurora::NativeWindowKind::X11);
     CHECK(handle.value != 0);
+    CHECK(handle.connection != 0);
 
     std::vector<aurora::WindowSize> resizes;
     window->set_resize_callback([&resizes](aurora::WindowSize size) { resizes.push_back(size); });
@@ -53,22 +54,9 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
     // mapping it again. The backend reports the zero size while unmapped and
     // the size the window comes back with. Mapping goes through the window
     // manager, so wait until the window is actually viewable before unmapping.
-    const auto wait_viewable = [display, xwindow] {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (std::chrono::steady_clock::now() < deadline) {
-            XWindowAttributes attributes{};
-            if (XGetWindowAttributes(display, xwindow, &attributes) != 0 &&
-                attributes.map_state == IsViewable) {
-                return true;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return false;
-    };
-
     CHECK(XMapWindow(display, xwindow) != 0);
     XSync(display, False);
-    CHECK(wait_viewable());
+    CHECK(wait_viewable(display, xwindow));
     CHECK(window->pump_events());
 
     CHECK(XUnmapWindow(display, xwindow) != 0);
@@ -87,7 +75,7 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
 
     CHECK(XMapWindow(display, xwindow) != 0);
     XSync(display, False);
-    CHECK(wait_viewable());
+    CHECK(wait_viewable(display, xwindow));
 
     const aurora::WindowSize restored{320, 240};
     const auto restore_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -107,8 +95,7 @@ AURORA_TEST(x11_window_creates_reports_resize_and_closes) {
     // connection, so wait for the backend to report the requested size rather
     // than reading the server's geometry right after XSync.
     const aurora::WindowSize requested{500, 400};
-    CHECK(XResizeWindow(display, xwindow, requested.width, requested.height) != 0);
-    XSync(display, False);
+    CHECK(resize_x11_window(display, xwindow, requested.width, requested.height));
 
     const auto resize_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while ((resizes.empty() || resizes.back() != requested) &&

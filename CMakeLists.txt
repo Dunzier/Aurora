@@ -119,7 +119,7 @@ if(BUILD_TESTING)
                 -ExpectedVersion ${PROJECT_VERSION}
         )
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AURORA_WINDOW_TESTS)
-        target_sources(aurora_tests PRIVATE tests/x11_window_test.cpp)
+        target_sources(aurora_tests PRIVATE tests/x11_window_test.cpp tests/x11_engine_window_test.cpp)
         target_link_libraries(aurora_tests PRIVATE X11::X11)
 
         add_executable(aurora_x11_window_driver tests/x11_window_driver.cpp)

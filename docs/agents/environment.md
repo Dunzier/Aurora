@@ -40,8 +40,8 @@ cmake --build --preset linux-gcc-debug
 ctest --preset linux-gcc-debug
 ```
 
-The window backend needs the X11 development headers. When `sudo` needs a
-password, stage them without root instead:
+The window backend and the X11 Vulkan surface need the X11 development
+headers. When `sudo` needs a password, stage them without root instead:
 
 ```sh
 mkdir -p ~/tools/x11-sysroot /tmp/aurora-x11-pkgs
@@ -111,10 +111,12 @@ export VK_LAYER_PATH="$HOME/tools/vulkan-sysroot/usr/share/vulkan/explicit_layer
 export LD_LIBRARY_PATH="$HOME/tools/vulkan-sysroot/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
-WSL has lavapipe (CPU Vulkan) rather than a discrete GPU. The engine has no
-X11 Vulkan surface yet, so the Viewer exits non-zero there and the
-`viewer_window_acceptance` test stays red until that ticket lands; the unit
-tests and `viewer_prints_version` run normally.
+WSL has lavapipe (CPU Vulkan) rather than a discrete GPU. The engine creates
+its surface from the X11 window and renders through lavapipe, so the Viewer
+and `viewer_window_acceptance` run under WSLg once the runtime environment
+above is exported. The acceptance check samples the presented clear colour
+with `XGetImage`, like the Windows check, and also verifies the
+selected-device log, the resize, the exit code, and both output streams.
 
 ## Formatting
 

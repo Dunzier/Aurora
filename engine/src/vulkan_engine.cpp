@@ -29,18 +29,8 @@ constexpr const char* window_kind_name(NativeWindowKind kind) noexcept {
     return "unknown";
 }
 
-// The full bring-up compiles everywhere but is only reachable on platforms
-// with a surface path; Linux gains one with the X11 Vulkan ticket.
-#if !defined(__linux__)
-
 #if !defined(NDEBUG)
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
-#endif
-
-#if defined(_WIN32)
-// Matches VK_KHR_WIN32_SURFACE_EXTENSION_NAME; Vulkan only declares that macro
-// alongside windows.h, which the engine source deliberately avoids.
-constexpr const char* kWin32SurfaceExtension = "VK_KHR_win32_surface";
 #endif
 
 bool has_name(const std::vector<VkExtensionProperties>& extensions, const char* name) {
@@ -109,8 +99,8 @@ bool create_instance(VkInstance& instance, std::string& error) {
     }
 
     std::vector<const char*> extensions{VK_KHR_SURFACE_EXTENSION_NAME};
-#if defined(_WIN32)
-    extensions.push_back(kWin32SurfaceExtension);
+#if defined(_WIN32) || defined(__linux__)
+    extensions.push_back(platform_surface_extension());
 #endif
     if (!check_instance_extensions(extensions, error)) {
         return false;
@@ -312,8 +302,6 @@ bool create_logical_device(const DeviceCandidate& candidate, VkDevice& device, s
     return true;
 }
 
-#endif  // !defined(__linux__)
-
 class VulkanEngine final : public Engine {
 public:
     VulkanEngine() = default;
@@ -346,7 +334,7 @@ private:
     bool initialized_ = false;
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
     VkInstance instance_ = VK_NULL_HANDLE;
-    VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+    VulkanSurface surface_;
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
@@ -390,6 +378,10 @@ EngineStatus VulkanEngine::initialize(const EngineDesc& desc, std::string& error
                 window_kind_name(desc.window.kind);
         return EngineStatus::InvalidArgument;
     }
+    if (desc.window.connection == 0) {
+        error = "the X11 window handle is missing its display connection";
+        return EngineStatus::InvalidArgument;
+    }
 #else
     static_cast<void>(desc);
     error = "Vulkan initialization is not implemented on this platform";
@@ -400,24 +392,17 @@ EngineStatus VulkanEngine::initialize(const EngineDesc& desc, std::string& error
 }
 
 EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string& error) {
-#if defined(__linux__)
-    // The X11 surface path arrives with the Linux Vulkan ticket; until then
-    // the engine builds and reports the gap instead of failing obscurely.
-    static_cast<void>(desc);
-    error = "the X11 Vulkan surface is not implemented yet";
-    return EngineStatus::UnsupportedPlatform;
-#else
     // Partial failures release whatever was created; an uninitialized engine
     // owns nothing.
     if (!create_instance(instance_, error)) {
         return fail_initialize();
     }
-    if (!create_vulkan_surface(instance_, desc.window, surface_, error)) {
+    if (!surface_.create(instance_, desc.window, error)) {
         return fail_initialize();
     }
 
     DeviceCandidate candidate;
-    if (!select_physical_device(instance_, surface_, candidate, error)) {
+    if (!select_physical_device(instance_, surface_.handle(), candidate, error)) {
         return fail_initialize();
     }
     if (!create_logical_device(candidate, device_, error)) {
@@ -472,7 +457,7 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
         }
     }
 
-    if (!swapchain_.create(physical_device_, device_, surface_, window_size_, error)) {
+    if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
         return fail_initialize();
     }
 
@@ -483,15 +468,12 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     minimized_ = false;
     initialized_ = true;
     return EngineStatus::Ok;
-#endif
 }
 
-#if !defined(__linux__)
 EngineStatus VulkanEngine::fail_initialize() {
     shutdown();
     return EngineStatus::VulkanError;
 }
-#endif
 
 bool VulkanEngine::recreate_swapchain(std::string& error) {
     // The device must be idle before the old images, views, and command
@@ -502,11 +484,11 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
         return false;
     }
     swapchain_.destroy(device_);
-    return swapchain_.create(physical_device_, device_, surface_, window_size_, error);
+    return swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error);
 }
 
 std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string& error) {
-    if (!surface_has_drawable_area(physical_device_, surface_, window_size_)) {
+    if (!surface_has_drawable_area(physical_device_, surface_.handle(), window_size_)) {
         return EngineStatus::Ok;
     }
     if (!recreate_swapchain(error)) {
@@ -758,10 +740,7 @@ void VulkanEngine::shutdown() noexcept {
     pending_resize_.reset();
     minimized_ = false;
     window_size_ = {};
-    if (surface_ != VK_NULL_HANDLE) {
-        vkDestroySurfaceKHR(instance_, surface_, nullptr);
-        surface_ = VK_NULL_HANDLE;
-    }
+    surface_.destroy(instance_);
     if (instance_ != VK_NULL_HANDLE) {
         vkDestroyInstance(instance_, nullptr);
         instance_ = VK_NULL_HANDLE;

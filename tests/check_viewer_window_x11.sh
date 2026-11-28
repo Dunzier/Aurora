@@ -83,10 +83,15 @@ if ! grep -qF "Aurora $expected_version" "$stdout_path"; then
     excerpt
     exit 1
 fi
+if ! grep -qF "Vulkan device: " "$stdout_path"; then
+    echo "Viewer did not log the selected device" >&2
+    excerpt
+    exit 1
+fi
 if ! grep -qF "window resized to $geometry" "$stdout_path"; then
     echo "Viewer did not log 'window resized to $geometry'" >&2
     excerpt
     exit 1
 fi
 
-echo "Viewer opened '$title', resized to $geometry, closed, and exited 0"
+echo "Viewer opened '$title', resized to $geometry, cleared, closed, and exited 0"

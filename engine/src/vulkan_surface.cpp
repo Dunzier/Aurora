@@ -4,6 +4,9 @@
 #define NOMINMAX
 #include <windows.h>
 #define VK_USE_PLATFORM_WIN32_KHR
+#elif defined(__linux__)
+#define VK_USE_PLATFORM_XLIB_KHR
+#include <X11/Xlib.h>
 #endif
 
 #include "vulkan_surface.hpp"
@@ -12,29 +15,62 @@
 
 namespace aurora::detail {
 
-bool create_vulkan_surface(VkInstance instance, const NativeWindowHandle& window,
-                           VkSurfaceKHR& surface, std::string& error) {
-    surface = VK_NULL_HANDLE;
+const char* platform_surface_extension() noexcept {
+#if defined(_WIN32)
+    return VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+#elif defined(__linux__)
+    return VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
+#else
+    return nullptr;
+#endif
+}
+
+bool VulkanSurface::create(VkInstance instance, const NativeWindowHandle& window,
+                           std::string& error) {
+    surface_ = VK_NULL_HANDLE;
 #if defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR info{};
     info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
     info.hinstance = GetModuleHandleW(nullptr);
     info.hwnd = reinterpret_cast<HWND>(window.value);
 
-    const VkResult result = vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface);
+    const VkResult result = vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface_);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkCreateWin32SurfaceKHR", result);
         return false;
     }
     return true;
+#elif defined(__linux__)
+    auto* display = reinterpret_cast<Display*>(window.connection);
+    if (display == nullptr) {
+        error = "the X11 window handle is missing its display connection";
+        return false;
+    }
+
+    VkXlibSurfaceCreateInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
+    info.dpy = display;
+    info.window = static_cast<::Window>(window.value);
+
+    const VkResult result = vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateXlibSurfaceKHR", result);
+        return false;
+    }
+    return true;
 #else
-    // The X11 branch lands with the Linux Vulkan ticket; until then the engine
-    // reports the platform gap before reaching this function.
     static_cast<void>(instance);
     static_cast<void>(window);
-    error = "the X11 Vulkan surface is not implemented yet";
+    error = "no Vulkan surface backend is available on this platform";
     return false;
 #endif
+}
+
+void VulkanSurface::destroy(VkInstance instance) noexcept {
+    if (surface_ != VK_NULL_HANDLE && instance != VK_NULL_HANDLE) {
+        vkDestroySurfaceKHR(instance, surface_, nullptr);
+    }
+    surface_ = VK_NULL_HANDLE;
 }
 
 }  // namespace aurora::detail

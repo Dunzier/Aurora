@@ -1,6 +1,6 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. On Windows the Viewer shows a continuously cleared window titled with Aurora and the selected device, reports resizes, and exits cleanly on close. On Linux/X11 (including WSLg) the window helper works, but the X11 Vulkan surface is not wired up yet, so the Viewer reports that gap and exits non-zero until the Linux Vulkan ticket lands.
+Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. On Windows and Linux/X11 (including WSLg) the Viewer shows a continuously cleared window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
 
 The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
 
@@ -30,7 +30,7 @@ Tested on Ubuntu 24.04 with GCC 13.
 sudo apt install build-essential cmake ninja-build libx11-dev libvulkan-dev vulkan-validationlayers
 ```
 
-The window helper uses X11. The X11 Vulkan surface is not implemented yet; see the Viewer notes below.
+The window helper and the Vulkan surface use X11 (Xlib), so the X11 development headers are required.
 
 ## Build and test
 
@@ -73,7 +73,7 @@ For release, substitute `linux-gcc-release` in all three commands.
 
 On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.1.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, and clears the window continuously with FIFO (vsync) presentation. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0.
 
-On Linux/X11 (including WSLg) the window opens, but the engine has no X11 Vulkan surface yet, so the Viewer logs `the X11 Vulkan surface is not implemented yet` and exits non-zero. The Linux Viewer also needs a reachable X display; without one it reports that the display could not be opened and exits non-zero.
+On Linux/X11 (including WSLg) the Viewer does the same through the Vulkan driver behind the display, including lavapipe on WSL: it logs the selected device, clears the window, reports resizes, and exits with status 0 on close. It needs a reachable X display; without one the Viewer reports that the display could not be opened and exits non-zero.
 
 Pass `--version` to print the Aurora version and exit with status 0 without opening a window:
 
@@ -125,7 +125,7 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render frames, resize the window twice (recreating the swapchain), resize it once without notifying the engine (exercising out-of-date recovery), minimize and restore it, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`. With the option on, CTest also runs `viewer_window_acceptance`. The Windows check drives the real Viewer from PowerShell: it waits for its window, resizes it, samples the cleared pixels across the new surface, moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize and close the Viewer under a display such as WSLg and checks the exit code, the logged resize, and both output streams for validation errors; it stays red until the X11 Vulkan surface lands. The Viewer's event-loop tests use a fake window and a fake engine and always run.
+On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close it with `WM_CLOSE`; they also initialize the real engine against that window, check a device was selected, render frames, resize the window twice (recreating the swapchain), resize it once without notifying the engine (exercising out-of-date recovery), minimize and restore it, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, and re-initialize after shutdown. With the option on, CTest also runs `viewer_window_acceptance`. The Windows check drives the real Viewer from PowerShell: it waits for its window, resizes it, samples the cleared pixels across the new surface, moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented clear colour, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. The Viewer's event-loop tests use a fake window and a fake engine and always run.
 
 Debug builds enable the Khronos validation layer when the loader can find it; set `VK_LAYER_PATH` to the SDK's layer directory to run the real-window tests validation-clean.
 

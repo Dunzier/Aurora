@@ -201,7 +201,8 @@ bool X11Window::pump_events() {
 }
 
 NativeWindowHandle X11Window::native_handle() const {
-    return {NativeWindowKind::X11, static_cast<std::uintptr_t>(window_)};
+    return {NativeWindowKind::X11, static_cast<std::uintptr_t>(window_),
+            reinterpret_cast<std::uintptr_t>(display_)};
 }
 
 void X11Window::set_title(std::string title) {

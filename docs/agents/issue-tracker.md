@@ -15,6 +15,17 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 - **Complete a ticket**: after the full checks, commit and push, then follow **Close** with the verification evidence; the comment names the commit and what passed.
 
+## Ticket granularity
+
+Work one ticket per run. A milestone, epic, or any issue with sub-issues is a **map**, not an implementation ticket: its body describes the outcome, and each sub-issue is a ticket.
+
+- **Before coding**, fetch the issue's sub-issues (`gh api --paginate repos/Dunzier/Aurora/issues/<n>/sub_issues --jq '.[].number'`). If there are open sub-issues, do not implement the parent. Ask which single child to do unless the user already named one.
+- **Claim** that one child by assigning it to yourself (`gh issue edit <n> --add-assignee @me`) as the first write. Do not assign the parent.
+- **Implement, verify, commit, and close only that child**, following **Complete a ticket**. Leave the parent open.
+- **Close the parent** only when every sub-issue is closed; then comment with the milestone summary and close it.
+
+The **Frontier query** under **Wayfinding operations** produces the next startable child (open, unblocked, unassigned) when the user asks for "the next ticket" rather than a specific number. `/wayfinder` maps are the same shape with a `wayfinder:map` label.
+
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.

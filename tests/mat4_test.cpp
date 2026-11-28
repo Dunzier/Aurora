@@ -35,8 +35,7 @@ AURORA_TEST(mat4_stores_columns_in_column_major_order) {
 }
 
 AURORA_TEST(mat4_translation_moves_points_but_not_directions) {
-    const aurora::Mat4 translation =
-        aurora::Mat4::translation(aurora::Vec3{1.0f, 2.0f, 3.0f});
+    const aurora::Mat4 translation = aurora::Mat4::translation(aurora::Vec3{1.0f, 2.0f, 3.0f});
 
     CHECK_VEC3_NEAR(translation.transform_point(aurora::Vec3{1.0f, 1.0f, 1.0f}),
                     (aurora::Vec3{2.0f, 3.0f, 4.0f}), aurora::test::k_math_tolerance);
@@ -63,22 +62,22 @@ AURORA_TEST(mat4_rotation_factories_follow_right_hand_rule) {
     using aurora::Vec3;
 
     const aurora::Mat4 rotation_x = aurora::Mat4::rotation_x(aurora::test::k_half_pi);
-    CHECK_VEC3_NEAR(rotation_x.transform_point(Vec3{0.0f, 1.0f, 0.0f}),
-                    (Vec3{0.0f, 0.0f, 1.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR(rotation_x.transform_point(Vec3{0.0f, 0.0f, 1.0f}),
-                    (Vec3{0.0f, -1.0f, 0.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_x.transform_point(Vec3{0.0f, 1.0f, 0.0f}), (Vec3{0.0f, 0.0f, 1.0f}),
+                    aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_x.transform_point(Vec3{0.0f, 0.0f, 1.0f}), (Vec3{0.0f, -1.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
 
     const aurora::Mat4 rotation_y = aurora::Mat4::rotation_y(aurora::test::k_half_pi);
-    CHECK_VEC3_NEAR(rotation_y.transform_point(Vec3{0.0f, 0.0f, 1.0f}),
-                    (Vec3{1.0f, 0.0f, 0.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR(rotation_y.transform_point(Vec3{1.0f, 0.0f, 0.0f}),
-                    (Vec3{0.0f, 0.0f, -1.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_y.transform_point(Vec3{0.0f, 0.0f, 1.0f}), (Vec3{1.0f, 0.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_y.transform_point(Vec3{1.0f, 0.0f, 0.0f}), (Vec3{0.0f, 0.0f, -1.0f}),
+                    aurora::test::k_math_tolerance);
 
     const aurora::Mat4 rotation_z = aurora::Mat4::rotation_z(aurora::test::k_half_pi);
-    CHECK_VEC3_NEAR(rotation_z.transform_point(Vec3{1.0f, 0.0f, 0.0f}),
-                    (Vec3{0.0f, 1.0f, 0.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR(rotation_z.transform_point(Vec3{0.0f, 1.0f, 0.0f}),
-                    (Vec3{-1.0f, 0.0f, 0.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_z.transform_point(Vec3{1.0f, 0.0f, 0.0f}), (Vec3{0.0f, 1.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_z.transform_point(Vec3{0.0f, 1.0f, 0.0f}), (Vec3{-1.0f, 0.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
 }
 
 AURORA_TEST(mat4_multiplication_applies_the_right_hand_matrix_first) {
@@ -86,12 +85,12 @@ AURORA_TEST(mat4_multiplication_applies_the_right_hand_matrix_first) {
     const aurora::Mat4 scale = aurora::Mat4::scale(2.0f);
     const aurora::Vec3 point{1.0f, 1.0f, 1.0f};
 
-    CHECK_VEC3_NEAR((translation * scale).transform_point(point),
-                    (aurora::Vec3{3.0f, 2.0f, 2.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR((translation * scale).transform_point(point), (aurora::Vec3{3.0f, 2.0f, 2.0f}),
+                    aurora::test::k_math_tolerance);
     CHECK_VEC3_NEAR(translation.transform_point(scale.transform_point(point)),
                     (aurora::Vec3{3.0f, 2.0f, 2.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR((scale * translation).transform_point(point),
-                    (aurora::Vec3{4.0f, 2.0f, 2.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR((scale * translation).transform_point(point), (aurora::Vec3{4.0f, 2.0f, 2.0f}),
+                    aurora::test::k_math_tolerance);
 
     const aurora::Mat4 identity;
     CHECK_MAT4_NEAR(identity * scale, scale, aurora::test::k_math_tolerance);

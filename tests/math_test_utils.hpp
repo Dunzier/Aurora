@@ -16,10 +16,9 @@ namespace aurora::test {
 inline constexpr float k_math_tolerance = 1e-5f;
 inline constexpr float k_half_pi = 1.57079632679489661923f;
 
-inline void check_vec3_near(const char* file, int line, const char* expression,
-                            const Vec3& actual, const Vec3& expected, float tolerance) {
-    if (near(actual.x, expected.x, tolerance) &&
-        near(actual.y, expected.y, tolerance) &&
+inline void check_vec3_near(const char* file, int line, const char* expression, const Vec3& actual,
+                            const Vec3& expected, float tolerance) {
+    if (near(actual.x, expected.x, tolerance) && near(actual.y, expected.y, tolerance) &&
         near(actual.z, expected.z, tolerance)) {
         return;
     }
@@ -36,10 +35,8 @@ inline void check_vec3_near(const char* file, int line, const char* expression,
 template <typename Value>
 void check_xyzw_near(const char* file, int line, const char* expression, const Value& actual,
                      const Value& expected, float tolerance) {
-    if (near(actual.x, expected.x, tolerance) &&
-        near(actual.y, expected.y, tolerance) &&
-        near(actual.z, expected.z, tolerance) &&
-        near(actual.w, expected.w, tolerance)) {
+    if (near(actual.x, expected.x, tolerance) && near(actual.y, expected.y, tolerance) &&
+        near(actual.z, expected.z, tolerance) && near(actual.w, expected.w, tolerance)) {
         return;
     }
 
@@ -53,8 +50,8 @@ void check_xyzw_near(const char* file, int line, const char* expression, const V
     report_failure(file, line, detail.str());
 }
 
-inline void check_mat4_near(const char* file, int line, const char* expression,
-                            const Mat4& actual, const Mat4& expected, float tolerance) {
+inline void check_mat4_near(const char* file, int line, const char* expression, const Mat4& actual,
+                            const Mat4& expected, float tolerance) {
     for (std::size_t column = 0; column < actual.columns.size(); ++column) {
         for (std::size_t row = 0; row < 4; ++row) {
             const float actual_value = actual[column][row];
@@ -74,18 +71,18 @@ inline void check_mat4_near(const char* file, int line, const char* expression,
 
 }  // namespace aurora::test
 
-#define CHECK_VEC3_NEAR(actual, expected, tolerance)                                       \
-    ::aurora::test::check_vec3_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), \
+#define CHECK_VEC3_NEAR(actual, expected, tolerance)                                               \
+    ::aurora::test::check_vec3_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual),        \
                                     (expected), (tolerance))
 
-#define CHECK_VEC4_NEAR(actual, expected, tolerance)                                       \
-    ::aurora::test::check_xyzw_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), \
+#define CHECK_VEC4_NEAR(actual, expected, tolerance)                                               \
+    ::aurora::test::check_xyzw_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual),        \
                                     (expected), (tolerance))
 
-#define CHECK_MAT4_NEAR(actual, expected, tolerance)                                       \
-    ::aurora::test::check_mat4_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), \
+#define CHECK_MAT4_NEAR(actual, expected, tolerance)                                               \
+    ::aurora::test::check_mat4_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual),        \
                                     (expected), (tolerance))
 
-#define CHECK_QUAT_NEAR(actual, expected, tolerance)                                       \
-    ::aurora::test::check_xyzw_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), \
+#define CHECK_QUAT_NEAR(actual, expected, tolerance)                                               \
+    ::aurora::test::check_xyzw_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual),        \
                                     (expected), (tolerance))

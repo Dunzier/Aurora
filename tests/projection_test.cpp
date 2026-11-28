@@ -8,12 +8,12 @@ AURORA_TEST(look_at_moves_the_eye_to_the_view_origin) {
     const aurora::Vec3 target{0.0f, 1.0f, 0.0f};
     const aurora::Mat4 view = aurora::look_at(eye, target, aurora::Vec3{0.0f, 1.0f, 0.0f});
 
-    CHECK_VEC4_NEAR((view * aurora::Vec4{eye, 1.0f}),
-                    (aurora::Vec4{0.0f, 0.0f, 0.0f, 1.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC4_NEAR((view * aurora::Vec4{eye, 1.0f}), (aurora::Vec4{0.0f, 0.0f, 0.0f, 1.0f}),
+                    aurora::test::k_math_tolerance);
 
     // The target sits five units down the camera's -Z axis.
-    CHECK_VEC4_NEAR((view * aurora::Vec4{target, 1.0f}),
-                    (aurora::Vec4{0.0f, 0.0f, -5.0f, 1.0f}), aurora::test::k_math_tolerance);
+    CHECK_VEC4_NEAR((view * aurora::Vec4{target, 1.0f}), (aurora::Vec4{0.0f, 0.0f, -5.0f, 1.0f}),
+                    aurora::test::k_math_tolerance);
 
     // A point to the eye's right stays on +X in view space.
     CHECK_VEC4_NEAR((view * aurora::Vec4{1.0f, 1.0f, 0.0f, 1.0f}),
@@ -26,8 +26,7 @@ AURORA_TEST(perspective_maps_near_and_far_depth_to_zero_and_one) {
     const aurora::Mat4 projection =
         aurora::perspective(aurora::test::k_half_pi, 1.0f, near_plane, far_plane);
 
-    const aurora::Vec4 near_point =
-        projection * aurora::Vec4{0.0f, 0.0f, -near_plane, 1.0f};
+    const aurora::Vec4 near_point = projection * aurora::Vec4{0.0f, 0.0f, -near_plane, 1.0f};
     CHECK_NEAR(near_point.w, near_plane, aurora::test::k_math_tolerance);
     CHECK_NEAR(near_point.z / near_point.w, 0.0f, aurora::test::k_math_tolerance);
     CHECK_NEAR(near_point.x / near_point.w, 0.0f, aurora::test::k_math_tolerance);
@@ -66,12 +65,9 @@ AURORA_TEST(orthographic_maps_bounds_to_clip_space) {
 
     const aurora::Vec4 near_bottom_left =
         projection * aurora::Vec4{left, bottom, -near_plane, 1.0f};
-    CHECK_NEAR(near_bottom_left.x / near_bottom_left.w, -1.0f,
-               aurora::test::k_math_tolerance);
-    CHECK_NEAR(near_bottom_left.y / near_bottom_left.w, -1.0f,
-               aurora::test::k_math_tolerance);
-    CHECK_NEAR(near_bottom_left.z / near_bottom_left.w, 0.0f,
-               aurora::test::k_math_tolerance);
+    CHECK_NEAR(near_bottom_left.x / near_bottom_left.w, -1.0f, aurora::test::k_math_tolerance);
+    CHECK_NEAR(near_bottom_left.y / near_bottom_left.w, -1.0f, aurora::test::k_math_tolerance);
+    CHECK_NEAR(near_bottom_left.z / near_bottom_left.w, 0.0f, aurora::test::k_math_tolerance);
     CHECK_NEAR(near_bottom_left.w, 1.0f, aurora::test::k_math_tolerance);
 
     const aurora::Vec4 far_top_right = projection * aurora::Vec4{right, top, -far_plane, 1.0f};

@@ -36,7 +36,9 @@ public:
         return running;
     }
 
-    aurora::WindowSize size() const override { return {320, 200}; }
+    aurora::WindowSize size() const override {
+        return {320, 200};
+    }
 
     aurora::NativeWindowHandle native_handle() const override {
         return {aurora::NativeWindowKind::Win32, 0};
@@ -47,7 +49,9 @@ public:
         resize_callback_ = std::move(callback);
     }
 
-    void close() override { ++trace_->close_calls; }
+    void close() override {
+        ++trace_->close_calls;
+    }
 
 private:
     WindowTrace* trace_;

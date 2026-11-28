@@ -30,10 +30,8 @@ AURORA_TEST(transform_applies_scale_then_rotation_then_translation) {
     CHECK_VEC3_NEAR(transform.transform_point(point), (aurora::Vec3{-2.0f, 4.0f, 7.0f}),
                     aurora::test::k_math_tolerance);
 
-    const aurora::Vec3 via_matrix =
-        (transform.matrix() * aurora::Vec4{point, 1.0f}).xyz();
-    CHECK_VEC3_NEAR(via_matrix, (aurora::Vec3{-2.0f, 4.0f, 7.0f}),
-                    aurora::test::k_math_tolerance);
+    const aurora::Vec3 via_matrix = (transform.matrix() * aurora::Vec4{point, 1.0f}).xyz();
+    CHECK_VEC3_NEAR(via_matrix, (aurora::Vec3{-2.0f, 4.0f, 7.0f}), aurora::test::k_math_tolerance);
 }
 
 AURORA_TEST(transform_composition_applies_child_then_parent) {
@@ -92,8 +90,6 @@ AURORA_TEST(transform_composition_documents_nonuniform_parent_scale_approximatio
     // result, (10, 1, 1), as documented.
     CHECK_VEC3_NEAR(combined.transform_point(point), (aurora::Vec3{11.0f, 2.0f, 1.0f}),
                     aurora::test::k_math_tolerance);
-    const aurora::Vec3 via_matrix =
-        (parent.matrix() * child.matrix()).transform_point(point);
-    CHECK_VEC3_NEAR(via_matrix, (aurora::Vec3{10.0f, 1.0f, 1.0f}),
-                    aurora::test::k_math_tolerance);
+    const aurora::Vec3 via_matrix = (parent.matrix() * child.matrix()).transform_point(point);
+    CHECK_VEC3_NEAR(via_matrix, (aurora::Vec3{10.0f, 1.0f, 1.0f}), aurora::test::k_math_tolerance);
 }

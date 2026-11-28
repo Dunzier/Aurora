@@ -35,17 +35,15 @@ struct Registrar {
 
 inline void report_failure(const char* file, int line, std::string_view detail) {
     ++failure_count();
-    std::fprintf(stderr, "%s:%d: check failed: %.*s\n", file, line,
-                 static_cast<int>(detail.size()), detail.data());
+    std::fprintf(stderr, "%s:%d: check failed: %.*s\n", file, line, static_cast<int>(detail.size()),
+                 detail.data());
 }
 
 template <typename Actual, typename Expected>
 void report_comparison_failure(const char* file, int line, std::string_view expression,
                                const Actual& actual, const Expected& expected) {
     std::ostringstream detail;
-    detail << expression << '\n'
-           << "  actual:   " << actual << '\n'
-           << "  expected: " << expected;
+    detail << expression << '\n' << "  actual:   " << actual << '\n' << "  expected: " << expected;
     report_failure(file, line, detail.str());
 }
 
@@ -57,8 +55,8 @@ inline void check_str_eq(const char* file, int line, const char* expression,
 }
 
 template <typename Actual, typename Expected>
-void check_eq(const char* file, int line, const char* expression,
-              const Actual& actual, const Expected& expected) {
+void check_eq(const char* file, int line, const char* expression, const Actual& actual,
+              const Expected& expected) {
     if (actual != expected) {
         report_comparison_failure(file, line, expression, actual, expected);
     }
@@ -73,8 +71,8 @@ inline bool near(double actual, double expected, double tolerance) noexcept {
            std::abs(actual - expected) <= tolerance * magnitude;
 }
 
-inline void check_near(const char* file, int line, const char* expression,
-                       double actual, double expected, double tolerance) {
+inline void check_near(const char* file, int line, const char* expression, double actual,
+                       double expected, double tolerance) {
     if (!near(actual, expected, tolerance)) {
         std::ostringstream detail;
         detail << expression << '\n'
@@ -105,19 +103,20 @@ inline int run_all() {
 
 }  // namespace aurora::test
 
-#define AURORA_TEST(name)                                                  \
-    static void name();                                                    \
-    static const ::aurora::test::Registrar name##_registrar{#name, &name}; \
+#define AURORA_TEST(name)                                                                          \
+    static void name();                                                                            \
+    static const ::aurora::test::Registrar name##_registrar{#name, &name};                         \
     static void name()
 
-#define CHECK(condition) \
+#define CHECK(condition)                                                                           \
     ::aurora::test::check_eq(__FILE__, __LINE__, #condition, bool(condition), true)
 
-#define CHECK_EQ(actual, expected) \
+#define CHECK_EQ(actual, expected)                                                                 \
     ::aurora::test::check_eq(__FILE__, __LINE__, #actual " == " #expected, (actual), (expected))
 
-#define CHECK_STR_EQ(actual, expected) \
+#define CHECK_STR_EQ(actual, expected)                                                             \
     ::aurora::test::check_str_eq(__FILE__, __LINE__, #actual " == " #expected, (actual), (expected))
 
-#define CHECK_NEAR(actual, expected, tolerance) \
-    ::aurora::test::check_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), (expected), (tolerance))
+#define CHECK_NEAR(actual, expected, tolerance)                                                    \
+    ::aurora::test::check_near(__FILE__, __LINE__, #actual " ~= " #expected, (actual), (expected), \
+                               (tolerance))

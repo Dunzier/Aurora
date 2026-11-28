@@ -28,8 +28,8 @@ std::optional<std::wstring> utf8_to_wide(std::string_view text) {
         return std::nullopt;
     }
     std::wstring wide(static_cast<std::size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-                        static_cast<int>(text.size()), wide.data(), length);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+                        wide.data(), length);
     return wide;
 }
 
@@ -46,12 +46,16 @@ public:
     Win32Window() = default;
     Win32Window(const Win32Window&) = delete;
     Win32Window& operator=(const Win32Window&) = delete;
-    ~Win32Window() override { close(); }
+    ~Win32Window() override {
+        close();
+    }
 
     static std::unique_ptr<Win32Window> create(const WindowDesc& desc, std::string& error);
 
     bool pump_events() override;
-    [[nodiscard]] WindowSize size() const override { return size_; }
+    [[nodiscard]] WindowSize size() const override {
+        return size_;
+    }
     [[nodiscard]] NativeWindowHandle native_handle() const override;
     void set_resize_callback(ResizeCallback callback) override;
     void close() override;

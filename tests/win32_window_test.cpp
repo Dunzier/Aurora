@@ -34,8 +34,8 @@ AURORA_TEST(win32_window_creates_reports_resize_and_closes) {
     CHECK(window->pump_events());
 
     const HWND hwnd = reinterpret_cast<HWND>(handle.value);
-    CHECK(SetWindowPos(hwnd, nullptr, 0, 0, 500, 400,
-                       SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0);
+    CHECK(SetWindowPos(hwnd, nullptr, 0, 0, 500, 400, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) !=
+          0);
 
     RECT client{};
     CHECK(GetClientRect(hwnd, &client) != 0);
@@ -55,8 +55,8 @@ AURORA_TEST(win32_window_creates_reports_resize_and_closes) {
 
 AURORA_TEST(win32_window_rejects_invalid_utf8_title) {
     std::string error;
-    const auto window = aurora::Window::create(
-        {.title = "\xFF", .size = {320, 240}, .visible = false}, error);
+    const auto window =
+        aurora::Window::create({.title = "\xFF", .size = {320, 240}, .visible = false}, error);
 
     CHECK(window == nullptr);
     CHECK(!error.empty());

@@ -18,23 +18,26 @@ AURORA_TEST(quat_default_is_identity_rotation) {
 AURORA_TEST(quat_from_axis_angle_rotates_by_right_hand_rule) {
     using aurora::Vec3;
 
-    const aurora::Quat rotation_x = aurora::Quat::from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, aurora::test::k_half_pi);
-    CHECK_VEC3_NEAR(rotation_x.rotate(Vec3{0.0f, 1.0f, 0.0f}),
-                    (Vec3{0.0f, 0.0f, 1.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR(rotation_x.rotate(Vec3{0.0f, 0.0f, 1.0f}),
-                    (Vec3{0.0f, -1.0f, 0.0f}), aurora::test::k_math_tolerance);
+    const aurora::Quat rotation_x =
+        aurora::Quat::from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, aurora::test::k_half_pi);
+    CHECK_VEC3_NEAR(rotation_x.rotate(Vec3{0.0f, 1.0f, 0.0f}), (Vec3{0.0f, 0.0f, 1.0f}),
+                    aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_x.rotate(Vec3{0.0f, 0.0f, 1.0f}), (Vec3{0.0f, -1.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
 
-    const aurora::Quat rotation_y = aurora::Quat::from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, aurora::test::k_half_pi);
-    CHECK_VEC3_NEAR(rotation_y.rotate(Vec3{0.0f, 0.0f, 1.0f}),
-                    (Vec3{1.0f, 0.0f, 0.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR(rotation_y.rotate(Vec3{1.0f, 0.0f, 0.0f}),
-                    (Vec3{0.0f, 0.0f, -1.0f}), aurora::test::k_math_tolerance);
+    const aurora::Quat rotation_y =
+        aurora::Quat::from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, aurora::test::k_half_pi);
+    CHECK_VEC3_NEAR(rotation_y.rotate(Vec3{0.0f, 0.0f, 1.0f}), (Vec3{1.0f, 0.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_y.rotate(Vec3{1.0f, 0.0f, 0.0f}), (Vec3{0.0f, 0.0f, -1.0f}),
+                    aurora::test::k_math_tolerance);
 
-    const aurora::Quat rotation_z = aurora::Quat::from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, aurora::test::k_half_pi);
-    CHECK_VEC3_NEAR(rotation_z.rotate(Vec3{1.0f, 0.0f, 0.0f}),
-                    (Vec3{0.0f, 1.0f, 0.0f}), aurora::test::k_math_tolerance);
-    CHECK_VEC3_NEAR(rotation_z.rotate(Vec3{0.0f, 1.0f, 0.0f}),
-                    (Vec3{-1.0f, 0.0f, 0.0f}), aurora::test::k_math_tolerance);
+    const aurora::Quat rotation_z =
+        aurora::Quat::from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, aurora::test::k_half_pi);
+    CHECK_VEC3_NEAR(rotation_z.rotate(Vec3{1.0f, 0.0f, 0.0f}), (Vec3{0.0f, 1.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
+    CHECK_VEC3_NEAR(rotation_z.rotate(Vec3{0.0f, 1.0f, 0.0f}), (Vec3{-1.0f, 0.0f, 0.0f}),
+                    aurora::test::k_math_tolerance);
 
     CHECK_NEAR(rotation_y.length(), 1.0f, aurora::test::k_math_tolerance);
 }
@@ -66,11 +69,9 @@ AURORA_TEST(quat_composition_applies_the_right_rotation_first) {
     const aurora::Vec3 vector{1.0f, 2.0f, 3.0f};
 
     CHECK_VEC3_NEAR((rotation_x * rotation_y).rotate(vector),
-                    rotation_x.rotate(rotation_y.rotate(vector)),
-                    aurora::test::k_math_tolerance);
+                    rotation_x.rotate(rotation_y.rotate(vector)), aurora::test::k_math_tolerance);
     CHECK_VEC3_NEAR((rotation_y * rotation_x).rotate(vector),
-                    rotation_y.rotate(rotation_x.rotate(vector)),
-                    aurora::test::k_math_tolerance);
+                    rotation_y.rotate(rotation_x.rotate(vector)), aurora::test::k_math_tolerance);
 }
 
 AURORA_TEST(quat_conjugate_undoes_rotation) {
@@ -93,8 +94,7 @@ AURORA_TEST(quat_to_matrix_matches_rotating_a_vector) {
     const aurora::Quat quaternion = aurora::Quat::from_axis_angle(axis, 0.7f);
     const aurora::Vec3 vector{0.3f, -1.2f, 2.0f};
 
-    const aurora::Vec3 via_matrix =
-        (quaternion.to_matrix() * aurora::Vec4{vector, 0.0f}).xyz();
+    const aurora::Vec3 via_matrix = (quaternion.to_matrix() * aurora::Vec4{vector, 0.0f}).xyz();
 
     CHECK_VEC3_NEAR(via_matrix, quaternion.rotate(vector), aurora::test::k_math_tolerance);
 }

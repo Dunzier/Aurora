@@ -140,9 +140,7 @@ struct Vec3 {
 
 // Right-handed cross product: cross(+X, +Y) = +Z.
 [[nodiscard]] constexpr Vec3 cross(const Vec3& a, const Vec3& b) noexcept {
-    return {a.y * b.z - a.z * b.y,
-            a.z * b.x - a.x * b.z,
-            a.x * b.y - a.y * b.x};
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
 
 struct Vec4 {
@@ -241,10 +239,8 @@ struct Mat4 {
     std::array<Vec4, 4> columns;
 
     constexpr Mat4() noexcept
-        : columns{Vec4{1.0f, 0.0f, 0.0f, 0.0f},
-                  Vec4{0.0f, 1.0f, 0.0f, 0.0f},
-                  Vec4{0.0f, 0.0f, 1.0f, 0.0f},
-                  Vec4{0.0f, 0.0f, 0.0f, 1.0f}} {}
+        : columns{Vec4{1.0f, 0.0f, 0.0f, 0.0f}, Vec4{0.0f, 1.0f, 0.0f, 0.0f},
+                  Vec4{0.0f, 0.0f, 1.0f, 0.0f}, Vec4{0.0f, 0.0f, 0.0f, 1.0f}} {}
 
     constexpr Mat4(const Vec4& column_0, const Vec4& column_1, const Vec4& column_2,
                    const Vec4& column_3) noexcept
@@ -437,10 +433,8 @@ struct Transform {
     [[nodiscard]] Transform operator*(const Transform& child) const noexcept {
         Transform result;
         result.rotation = rotation * child.rotation;
-        result.scale = {scale.x * child.scale.x, scale.y * child.scale.y,
-                        scale.z * child.scale.z};
-        const Vec3 scaled_translation{scale.x * child.translation.x,
-                                      scale.y * child.translation.y,
+        result.scale = {scale.x * child.scale.x, scale.y * child.scale.y, scale.z * child.scale.z};
+        const Vec3 scaled_translation{scale.x * child.translation.x, scale.y * child.translation.y,
                                       scale.z * child.translation.z};
         result.translation = translation + rotation.rotate(scaled_translation);
         return result;

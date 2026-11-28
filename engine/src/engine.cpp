@@ -2,6 +2,7 @@
 
 #include <aurora/log.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <utility>
 
@@ -44,6 +45,22 @@ bool mesh_belongs_to(const detail::SceneStore& store, std::uint64_t scene_id,
     }
     const detail::SceneData* data = find_scene(store, scene_id);
     return data != nullptr && detail::SceneStore::mesh_of(mesh_value) < data->data.meshes.size();
+}
+
+// The stored node the handle pair refers to, or nullptr with a descriptive
+// error.
+asset::LoadedNode* node_in_scene(detail::SceneStore& store, std::uint64_t scene_value,
+                                 std::uint64_t node_value, std::string& error) {
+    detail::SceneData* data = find_scene(store, scene_value);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return nullptr;
+    }
+    if (!node_belongs_to(store, scene_value, node_value)) {
+        error = "the node handle is invalid, stale, or belongs to a different scene";
+        return nullptr;
+    }
+    return &data->data.nodes[detail::SceneStore::node_of(node_value)];
 }
 
 }  // namespace
@@ -232,20 +249,59 @@ EngineStatus Engine::set_node_transform(SceneHandle scene, NodeHandle node,
     return EngineStatus::Ok;
 }
 
+EngineStatus Engine::set_node_light(SceneHandle scene, NodeHandle node,
+                                    const DirectionalLight& light, std::string& error) {
+    error.clear();
+    asset::LoadedNode* stored = node_in_scene(*scenes_, scene.value_, node.value_, error);
+    if (stored == nullptr) {
+        return EngineStatus::InvalidArgument;
+    }
+    if (!std::isfinite(light.intensity) || light.intensity < 0.0f) {
+        error = "light intensity must be finite and non-negative";
+        return EngineStatus::InvalidArgument;
+    }
+    stored->has_light = true;
+    stored->light = light;
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::clear_node_light(SceneHandle scene, NodeHandle node, std::string& error) {
+    error.clear();
+    asset::LoadedNode* stored = node_in_scene(*scenes_, scene.value_, node.value_, error);
+    if (stored == nullptr) {
+        return EngineStatus::InvalidArgument;
+    }
+    stored->has_light = false;
+    stored->light = DirectionalLight{};
+    return EngineStatus::Ok;
+}
+
+std::vector<NodeHandle> Engine::lights(SceneHandle scene) const noexcept {
+    std::vector<NodeHandle> result;
+    const detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        return result;
+    }
+    for (std::size_t index = 0; index < data->data.nodes.size(); ++index) {
+        if (data->data.nodes[index].has_light) {
+            result.push_back(NodeHandle{detail::SceneStore::encode_node(scene.value_, index)});
+        }
+    }
+    return result;
+}
+
 EngineStatus Engine::attach_mesh(SceneHandle scene, NodeHandle node, MeshHandle mesh,
                                  std::string& error) {
     error.clear();
-    if (!node_belongs_to(*scenes_, scene.value_, node.value_)) {
-        error = "the node handle is invalid, stale, or belongs to a different scene";
+    asset::LoadedNode* stored = node_in_scene(*scenes_, scene.value_, node.value_, error);
+    if (stored == nullptr) {
         return EngineStatus::InvalidArgument;
     }
     if (!mesh_belongs_to(*scenes_, scene.value_, mesh.value_)) {
         error = "the mesh handle is invalid, stale, or belongs to a different scene";
         return EngineStatus::InvalidArgument;
     }
-    detail::SceneData* data = find_scene(*scenes_, scene.value_);
-    const std::size_t node_index = detail::SceneStore::node_of(node.value_);
-    data->data.nodes[node_index].mesh = static_cast<int>(detail::SceneStore::mesh_of(mesh.value_));
+    stored->mesh = static_cast<int>(detail::SceneStore::mesh_of(mesh.value_));
     return EngineStatus::Ok;
 }
 

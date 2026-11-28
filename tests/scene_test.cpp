@@ -2,6 +2,7 @@
 #include <aurora/scene.hpp>
 
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -216,4 +217,140 @@ AURORA_TEST(scene_shutdown_releases_loaded_scenes) {
 AURORA_TEST(engine_status_names_cover_scene_failures) {
     CHECK_STR_EQ(aurora::to_string(aurora::EngineStatus::IoError), "I/O error");
     CHECK_STR_EQ(aurora::to_string(aurora::EngineStatus::AssetError), "asset error");
+}
+
+AURORA_TEST(scene_lights_are_set_replaced_cleared_and_enumerated) {
+    HeadlessEngine engine;
+    std::string error;
+    aurora::SceneHandle scene;
+    CHECK(engine.create_scene(scene, error) == aurora::EngineStatus::Ok);
+    aurora::NodeHandle first;
+    aurora::NodeHandle second;
+    aurora::NodeHandle third;
+    CHECK(engine.create_node(scene, {}, first, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.create_node(scene, {}, second, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.create_node(scene, {}, third, error) == aurora::EngineStatus::Ok);
+
+    aurora::DirectionalLight light;
+    light.color = {1.0f, 0.5f, 0.25f};
+    light.intensity = 2.0f;
+    light.cast_shadows = true;
+    CHECK(engine.set_node_light(scene, second, light, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    std::vector<aurora::NodeHandle> lights = engine.lights(scene);
+    CHECK_EQ(lights.size(), std::size_t{1});
+    if (!lights.empty()) {
+        CHECK(lights[0] == second);
+    }
+
+    // Replacing the component leaves exactly one light on the node.
+    light.intensity = 3.0f;
+    light.cast_shadows = false;
+    CHECK(engine.set_node_light(scene, second, light, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine.lights(scene).size(), std::size_t{1});
+
+    // Enumeration follows node order, not the order the lights were set.
+    CHECK(engine.set_node_light(scene, third, light, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.set_node_light(scene, first, light, error) == aurora::EngineStatus::Ok);
+    lights = engine.lights(scene);
+    CHECK_EQ(lights.size(), std::size_t{3});
+    if (lights.size() == 3) {
+        CHECK(lights[0] == first);
+        CHECK(lights[1] == second);
+        CHECK(lights[2] == third);
+    }
+
+    CHECK(engine.clear_node_light(scene, second, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_EQ(engine.lights(scene).size(), std::size_t{2});
+    // Clearing a valid node without a light is not an error.
+    CHECK(engine.clear_node_light(scene, second, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+}
+
+AURORA_TEST(scene_lights_work_before_initialize) {
+    HeadlessEngine engine;
+    std::string error;
+    aurora::SceneHandle scene;
+    CHECK(engine.create_scene(scene, error) == aurora::EngineStatus::Ok);
+    aurora::NodeHandle node;
+    CHECK(engine.create_node(scene, {}, node, error) == aurora::EngineStatus::Ok);
+
+    CHECK(engine.set_node_light(scene, node, aurora::DirectionalLight{}, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK_EQ(engine.lights(scene).size(), std::size_t{1});
+    CHECK(engine.clear_node_light(scene, node, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.lights(scene).empty());
+}
+
+AURORA_TEST(scene_lights_reject_invalid_handles_and_intensity) {
+    HeadlessEngine engine;
+    std::string error;
+    aurora::SceneHandle scene;
+    aurora::SceneHandle other;
+    CHECK(engine.create_scene(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.create_scene(other, error) == aurora::EngineStatus::Ok);
+    aurora::NodeHandle node;
+    aurora::NodeHandle foreign;
+    CHECK(engine.create_node(scene, {}, node, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.create_node(other, {}, foreign, error) == aurora::EngineStatus::Ok);
+    const aurora::DirectionalLight light;
+
+    CHECK(engine.set_node_light({}, node, light, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(error.find("invalid scene handle") != std::string::npos);
+    error.clear();
+    CHECK(engine.set_node_light(scene, foreign, light, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    error.clear();
+    CHECK(engine.clear_node_light(scene, foreign, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    error.clear();
+    aurora::DirectionalLight negative;
+    negative.intensity = -1.0f;
+    CHECK(engine.set_node_light(scene, node, negative, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    error.clear();
+    aurora::DirectionalLight not_finite;
+    not_finite.intensity = std::numeric_limits<float>::quiet_NaN();
+    CHECK(engine.set_node_light(scene, node, not_finite, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    // A handle from a destroyed scene is stale.
+    aurora::SceneHandle doomed;
+    aurora::NodeHandle stale;
+    CHECK(engine.create_scene(doomed, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.create_node(doomed, {}, stale, error) == aurora::EngineStatus::Ok);
+    CHECK(engine.destroy_scene(doomed, error) == aurora::EngineStatus::Ok);
+    error.clear();
+    CHECK(engine.set_node_light(doomed, stale, light, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    CHECK(engine.clear_node_light(doomed, stale, error) == aurora::EngineStatus::InvalidArgument);
+}
+
+AURORA_TEST(loaded_assets_without_lights_expose_one_synthesized_key_light) {
+    HeadlessEngine engine;
+    std::string error;
+    CHECK(engine.initialize({}, error) == aurora::EngineStatus::Ok);
+    aurora::SceneHandle scene;
+    CHECK(engine.load_scene((assets_dir() / "Triangle/glTF/Triangle.gltf").string(), scene,
+                            error) == aurora::EngineStatus::Ok);
+
+    const std::vector<aurora::NodeHandle> lights = engine.lights(scene);
+    CHECK_EQ(lights.size(), std::size_t{1});
+    if (lights.size() == 1) {
+        // The key light is an ordinary component, so hosts can replace or
+        // remove it.
+        aurora::DirectionalLight replacement;
+        replacement.intensity = 5.0f;
+        CHECK(engine.set_node_light(scene, lights[0], replacement, error) ==
+              aurora::EngineStatus::Ok);
+        CHECK_EQ(engine.lights(scene).size(), std::size_t{1});
+        CHECK(engine.clear_node_light(scene, lights[0], error) == aurora::EngineStatus::Ok);
+        CHECK(engine.lights(scene).empty());
+    }
 }

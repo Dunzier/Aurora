@@ -87,6 +87,26 @@ const std::size_t* find_attribute(const PrimitiveData& primitive, std::string_vi
     return nullptr;
 }
 
+// The rotation whose local -Z is `forward` and whose local +Y is as close to
+// `up_hint` as the two allow.
+Quat orientation_from_forward(const Vec3& forward, const Vec3& up_hint) {
+    const Vec3 back = forward * -1.0f;
+    Vec3 reference_up = up_hint;
+    Vec3 right = cross(reference_up, back);
+    if (right.length() < 1e-5f) {
+        reference_up = {1.0f, 0.0f, 0.0f};
+        right = cross(reference_up, back);
+    }
+    right = right.normalized();
+    const Vec3 up = cross(back, right).normalized();
+    return quaternion_from_columns(right, up, back);
+}
+
+void append_root(LoadedScene& scene, LoadedNode node) {
+    scene.nodes.push_back(std::move(node));
+    scene.roots.push_back(static_cast<int>(scene.nodes.size() - 1));
+}
+
 class Loader {
 public:
     Loader(const GltfAsset& asset, LoadedScene& scene, std::string& error)
@@ -111,6 +131,7 @@ private:
     [[nodiscard]] bool read_indices(const PrimitiveData& primitive, std::size_t vertex_count,
                                     std::vector<std::uint32_t>& indices);
     void synthesize_camera();
+    void synthesize_key_light();
 
     [[nodiscard]] bool fail(const std::string& message) {
         error_ = message;
@@ -522,6 +543,7 @@ bool Loader::build_hierarchy() {
     if (scene_.active_camera < 0) {
         synthesize_camera();
     }
+    synthesize_key_light();
     return true;
 }
 
@@ -569,28 +591,60 @@ void Loader::synthesize_camera() {
     const float distance = radius / std::sin(kFieldOfView * 0.5f) * 1.15f;
     const Vec3 eye = center + direction * (distance + radius);
 
-    Vec3 up{0.0f, 1.0f, 0.0f};
-    Vec3 right = cross(up, direction);
-    if (right.length() < 1e-5f) {
-        up = {1.0f, 0.0f, 0.0f};
-        right = cross(up, direction);
-    }
-    right = right.normalized();
-    const Vec3 camera_up = cross(direction, right).normalized();
-
     LoadedNode camera_node;
     camera_node.name = "Aurora synthesized camera";
     camera_node.local.translation = eye;
-    camera_node.local.rotation = quaternion_from_columns(right, camera_up, direction);
+    camera_node.local.rotation =
+        orientation_from_forward(direction * -1.0f, Vec3{0.0f, 1.0f, 0.0f});
     camera_node.has_camera = true;
     camera_node.camera.yfov = kFieldOfView;
     camera_node.camera.znear = std::max(radius * 0.01f, 0.001f);
     camera_node.camera.zfar = distance + radius * 3.0f + 1.0f;
     camera_node.camera.has_zfar = true;
     camera_node.camera.orthographic = false;
-    scene_.nodes.push_back(camera_node);
-    scene_.roots.push_back(static_cast<int>(scene_.nodes.size() - 1));
+    append_root(scene_, std::move(camera_node));
     scene_.active_camera = static_cast<int>(scene_.nodes.size() - 1);
+}
+
+void Loader::synthesize_key_light() {
+    for (const LoadedNode& node : scene_.nodes) {
+        if (node.has_light) {
+            return;
+        }
+    }
+
+    // run() synthesizes a camera before this, so the active camera is always
+    // present. The key light sits above and in front of it and shines down at
+    // the scene; only its direction matters for a directional light, while the
+    // translation keeps the scene graph readable.
+    const std::vector<Mat4> world = world_transforms(scene_);
+    const Mat4& camera = world[static_cast<std::size_t>(scene_.active_camera)];
+    const Vec3 position = camera.transform_point(Vec3{});
+    Vec3 forward = Vec3{-camera[2].x, -camera[2].y, -camera[2].z}.normalized();
+    Vec3 up = Vec3{camera[1].x, camera[1].y, camera[1].z}.normalized();
+    if (forward.length() < 1e-5f) {
+        forward = {0.0f, 0.0f, -1.0f};
+    }
+    if (up.length() < 1e-5f) {
+        up = {0.0f, 1.0f, 0.0f};
+    }
+
+    const Vec3 direction = (forward - up * 0.6f).normalized();
+
+    // Calibration target (ADR-0007): a white surface facing the light reads
+    // about 0.8 linear under the metallic-roughness diffuse response, which is
+    // intensity / pi for a white surface.
+    constexpr float kKeyLightIntensity = 0.8f * 3.14159265f;
+
+    LoadedNode light_node;
+    light_node.name = "Aurora synthesized key light";
+    light_node.local.translation = position + up + forward;
+    light_node.local.rotation = orientation_from_forward(direction, up);
+    light_node.has_light = true;
+    light_node.light.color = {1.0f, 1.0f, 1.0f};
+    light_node.light.intensity = kKeyLightIntensity;
+    light_node.light.cast_shadows = true;
+    append_root(scene_, std::move(light_node));
 }
 
 }  // namespace

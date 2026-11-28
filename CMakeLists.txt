@@ -111,6 +111,7 @@ add_library(aurora STATIC
     engine/src/engine.cpp
     engine/src/frame_graph.cpp
     engine/src/log.cpp
+    engine/src/scene_lights.cpp
     engine/src/scene_store.cpp
     engine/src/version.cpp
     engine/src/vulkan_engine.cpp
@@ -178,6 +179,7 @@ if(BUILD_TESTING)
         tests/projection_test.cpp
         tests/public_headers_test.cpp
         tests/quat_test.cpp
+        tests/scene_lights_test.cpp
         tests/scene_test.cpp
         tests/smoke_app_test.cpp
         tests/transform_test.cpp

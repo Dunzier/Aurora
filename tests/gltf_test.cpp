@@ -141,8 +141,9 @@ AURORA_TEST(gltf_loads_triangle_with_a_synthesized_camera) {
     CHECK_EQ(scene.materials[0].base_color.x, 1.0f);
     CHECK_EQ(scene.materials[0].base_color.w, 1.0f);
     CHECK(!scene.materials[0].has_texture);
-    CHECK_EQ(scene.nodes.size(), std::size_t{2});
-    CHECK_EQ(scene.roots.size(), std::size_t{2});
+    // The mesh node, the synthesized camera, and the synthesized key light.
+    CHECK_EQ(scene.nodes.size(), std::size_t{3});
+    CHECK_EQ(scene.roots.size(), std::size_t{3});
     CHECK(scene.active_camera >= 0);
     CHECK(scene.nodes[static_cast<std::size_t>(scene.active_camera)].has_camera);
     CHECK(scene.nodes[0].mesh == 0);
@@ -192,7 +193,8 @@ AURORA_TEST(gltf_loads_box_textured_glb) {
     CHECK(scene.textures[0].sampler.min_filter == aurora::asset::FilterMode::Nearest);
     CHECK(scene.textures[0].sampler.mipmap == aurora::asset::MipmapMode::Linear);
     CHECK(scene.textures[0].sampler.wrap_s == aurora::asset::WrapMode::Repeat);
-    CHECK_EQ(scene.nodes.size(), std::size_t{3});
+    // Two asset nodes, the synthesized camera, and the synthesized key light.
+    CHECK_EQ(scene.nodes.size(), std::size_t{4});
     CHECK_EQ(scene.nodes[0].children.size(), std::size_t{1});
     CHECK_EQ(scene.nodes[0].children[0], 1);
     CHECK_EQ(scene.nodes[1].mesh, 0);
@@ -242,7 +244,8 @@ AURORA_TEST(gltf_decomposes_node_matrices_into_trs) {
     std::string error;
     CHECK(load_json(json, scene, error) == LoadStatus::Ok);
 
-    CHECK_EQ(scene.nodes.size(), std::size_t{2});
+    // The asset node, the synthesized camera, and the synthesized key light.
+    CHECK_EQ(scene.nodes.size(), std::size_t{3});
     const aurora::Transform& transform = scene.nodes[0].local;
     CHECK_NEAR(transform.translation.x, 1.0, 1e-6);
     CHECK_NEAR(transform.translation.y, 2.0, 1e-6);
@@ -572,7 +575,8 @@ AURORA_TEST(gltf_honours_orthographic_cameras) {
     LoadedScene scene;
     std::string error;
     CHECK(load_json(json, scene, error) == LoadStatus::Ok);
-    CHECK_EQ(scene.nodes.size(), std::size_t{1});
+    // The camera node and the synthesized key light.
+    CHECK_EQ(scene.nodes.size(), std::size_t{2});
     CHECK_EQ(scene.active_camera, 0);
     const auto& camera = scene.nodes[0].camera;
     CHECK(camera.orthographic);
@@ -606,4 +610,42 @@ AURORA_TEST(glb_container_is_validated) {
     wrong_first_chunk[16] = 0x42;
     CHECK(!aurora::asset::read_glb(wrong_first_chunk, contents, error));
     CHECK(error.find("first chunk") != std::string::npos);
+}
+
+AURORA_TEST(gltf_synthesizes_a_key_light_when_the_asset_has_none) {
+    LoadedScene scene;
+    std::string error;
+    CHECK(load_asset("Triangle/glTF/Triangle.gltf", scene, error) == LoadStatus::Ok);
+    CHECK_STR_EQ(error, "");
+
+    const aurora::asset::LoadedNode* key_light = nullptr;
+    std::size_t light_count = 0;
+    std::size_t light_index = 0;
+    for (std::size_t index = 0; index < scene.nodes.size(); ++index) {
+        if (scene.nodes[index].has_light) {
+            ++light_count;
+            key_light = &scene.nodes[index];
+            light_index = index;
+        }
+    }
+    CHECK_EQ(light_count, std::size_t{1});
+    if (key_light == nullptr) {
+        return;
+    }
+    CHECK_STR_EQ(key_light->name, "Aurora synthesized key light");
+    CHECK_EQ(key_light->parent, -1);
+    CHECK_EQ(light_index, scene.nodes.size() - 1);
+    CHECK_NEAR(key_light->light.color.x, 1.0, 1e-6);
+    CHECK_NEAR(key_light->light.color.y, 1.0, 1e-6);
+    CHECK_NEAR(key_light->light.color.z, 1.0, 1e-6);
+    CHECK_NEAR(key_light->light.intensity, 0.8 * 3.14159265, 1e-5);
+    CHECK(key_light->light.cast_shadows);
+
+    // The Node's local -Z is the light direction: down and toward the scene
+    // from above and in front of the synthesized camera.
+    const aurora::Vec3 direction =
+        key_light->local.rotation.rotate(aurora::Vec3{0.0f, 0.0f, -1.0f});
+    CHECK(direction.y < 0.0f);
+    CHECK(direction.z < 0.0f);
+    CHECK_NEAR(direction.length(), 1.0, 1e-5);
 }

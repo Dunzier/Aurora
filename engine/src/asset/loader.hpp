@@ -1,6 +1,7 @@
 #pragma once
 
 #include <aurora/math.hpp>
+#include <aurora/scene.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -103,6 +104,8 @@ struct LoadedNode {
     int mesh = -1;
     bool has_camera = false;
     LoadedCamera camera;
+    bool has_light = false;
+    DirectionalLight light;
 };
 
 // The engine-facing result of importing a glTF asset. Meshes are CPU-side

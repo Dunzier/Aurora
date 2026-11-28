@@ -1,10 +1,21 @@
 #pragma once
 
+#include <aurora/math.hpp>
+
 #include <cstdint>
 
 namespace aurora {
 
 class Engine;
+
+// A directional light attached to a Node. Direction is the Node's local -Z;
+// the Node's scale is ignored. Colour is linear RGB and intensity is
+// illuminance in lux.
+struct DirectionalLight {
+    Vec3 color{1.0f, 1.0f, 1.0f};
+    float intensity = 1.0f;
+    bool cast_shadows = false;
+};
 
 // Opaque references to engine-owned scene objects. Default-constructed handles
 // are invalid; the only way to obtain a valid one is from the Engine. Scene IDs

@@ -145,6 +145,21 @@ public:
     [[nodiscard]] virtual EngineStatus attach_mesh(SceneHandle scene, NodeHandle node,
                                                    MeshHandle mesh, std::string& error);
 
+    // Attaches a directional light to a node, replacing any light already
+    // there. Legal before initialize. Negative or non-finite intensity is
+    // invalid.
+    [[nodiscard]] virtual EngineStatus set_node_light(SceneHandle scene, NodeHandle node,
+                                                      const DirectionalLight& light,
+                                                      std::string& error);
+
+    // Removes a node's light. A valid node without a light returns Ok.
+    [[nodiscard]] virtual EngineStatus clear_node_light(SceneHandle scene, NodeHandle node,
+                                                        std::string& error);
+
+    // Every light-bearing node in node order. Invalid scenes return an empty
+    // list.
+    [[nodiscard]] virtual std::vector<NodeHandle> lights(SceneHandle scene) const noexcept;
+
     // Every mesh imported into the scene, including meshes no node uses yet.
     // Invalid scenes return an empty list.
     [[nodiscard]] virtual std::vector<MeshHandle> meshes(SceneHandle scene) const noexcept;

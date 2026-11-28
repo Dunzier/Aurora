@@ -140,3 +140,16 @@ The script uses `$CLANG_FORMAT` when set, otherwise `clang-format` from
 `PATH`. Visual Studio 2022 bundles a matching binary at
 `…\VC\Tools\Llvm\x64\bin\clang-format.exe`; point `CLANG_FORMAT` at it on
 Windows. CI installs the same 19.1.5 release and fails on any diff.
+
+## Pushing
+
+Git is configured with `http.proxy=http://127.0.0.1:7897`, which is often not
+listening. When GitHub is reachable directly, override the proxy for the push:
+
+```sh
+git -c http.proxy= -c https.proxy= push origin main
+```
+
+If the direct route fails, check the real error before changing a layer: find
+the proxy's listening port with `netstat -ano`, or use `gh`'s credential helper
+(`gh auth setup-git` makes it persistent).

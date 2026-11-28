@@ -113,6 +113,7 @@ target_link_libraries(aurora_asset PRIVATE aurora_project_options)
 add_library(aurora STATIC
     engine/src/engine.cpp
     engine/src/frame_graph.cpp
+    engine/src/gpu_timing.cpp
     engine/src/log.cpp
     engine/src/scene_lights.cpp
     engine/src/scene_store.cpp
@@ -174,6 +175,7 @@ if(BUILD_TESTING)
         tests/engine_test.cpp
         tests/frame_graph_test.cpp
         tests/gltf_test.cpp
+        tests/gpu_timing_test.cpp
         tests/jpeg_test.cpp
         tests/json_test.cpp
         tests/log_test.cpp

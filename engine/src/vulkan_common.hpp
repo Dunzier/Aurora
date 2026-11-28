@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace aurora::detail {
 
@@ -75,6 +76,16 @@ inline std::uint32_t find_memory_type(VkPhysicalDevice physical_device, std::uin
         }
     }
     return std::numeric_limits<std::uint32_t>::max();
+}
+
+// Every queue family the physical device reports.
+inline std::vector<VkQueueFamilyProperties>
+queue_family_properties(VkPhysicalDevice physical_device) {
+    std::uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &count, families.data());
+    return families;
 }
 
 // "1.3.275" from a VK_MAKE_API_VERSION value.

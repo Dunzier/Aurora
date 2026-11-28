@@ -57,6 +57,26 @@ struct DeviceInfo {
     std::uint32_t device_id = 0;
 };
 
+// The GPU time one frame's pass spent, averaged over recent frames. `name` is
+// the pass's stable label: "clear" for a frame without a scene, "shadow" for
+// the cascaded shadow pass, and "opaque" for the scene shading pass.
+struct GpuPassTiming {
+    std::string name;
+    double milliseconds = 0.0;
+};
+
+// The engine's GPU timing snapshot: the arithmetic mean of the total frame GPU
+// time and each pass's time over the last 60 completed frames. `passes` keeps
+// the order in which the passes first ran within that window, and each pass
+// averages over the frames that recorded it. `available` is false when the
+// queue family cannot timestamp GPU work or before the first frame's results
+// have been read.
+struct GpuTiming {
+    bool available = false;
+    double total_milliseconds = 0.0;
+    std::vector<GpuPassTiming> passes;
+};
+
 // Everything the engine needs to initialize: the host-owned window to render
 // into and its current client-area size. The window and its platform
 // connection must stay valid until shutdown.
@@ -173,6 +193,11 @@ public:
 
     // The device selected by initialize; empty until initialization succeeds.
     [[nodiscard]] virtual const DeviceInfo& device() const noexcept = 0;
+
+    // The latest GPU timing snapshot. Timestamps are read only after the
+    // frame's fence has signalled, so this never stalls the GPU; a snapshot
+    // may still lag the frame that was just submitted.
+    [[nodiscard]] virtual const GpuTiming& gpu_timing() const noexcept;
 
 private:
     // Backend hooks. The CPU scene store stays private so consumers only see

@@ -328,6 +328,12 @@ NodeHandle Engine::active_camera(SceneHandle scene) const noexcept {
         scene.value_, static_cast<std::size_t>(data->data.active_camera))};
 }
 
+const GpuTiming& Engine::gpu_timing() const noexcept {
+    // Backends without timestamp queries report an unavailable snapshot.
+    static const GpuTiming unavailable;
+    return unavailable;
+}
+
 EngineStatus Engine::render_scene(SceneHandle scene, std::string& error) {
     error.clear();
     if (!is_initialized()) {

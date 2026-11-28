@@ -283,13 +283,22 @@ void record_barriers(VkCommandBuffer command_buffer, std::span<const PlannedBarr
 
 bool execute_frame_graph(VkCommandBuffer command_buffer, const FramePlan& plan,
                          std::span<const GraphPass> passes, std::span<GraphImage> images,
-                         VkExtent2D extent, std::string& error) {
+                         VkExtent2D extent, std::string& error, const PassQueryRange* queries) {
     if (command_buffer == VK_NULL_HANDLE) {
         error = "the frame graph executor requires a command buffer";
         return false;
     }
 
-    for (const PlannedPass& planned : plan.passes) {
+    const bool records_time = queries != nullptr && queries->pool != VK_NULL_HANDLE;
+    const auto write_timestamp = [&](std::uint32_t query) {
+        if (records_time) {
+            vkCmdWriteTimestamp2(command_buffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                 queries->pool, query);
+        }
+    };
+
+    for (std::size_t ordinal = 0; ordinal < plan.passes.size(); ++ordinal) {
+        const PlannedPass& planned = plan.passes[ordinal];
         if (planned.pass_index >= passes.size()) {
             error = "the frame graph plan refers to an undeclared pass";
             return false;
@@ -300,6 +309,10 @@ bool execute_frame_graph(VkCommandBuffer command_buffer, const FramePlan& plan,
                 return false;
             }
         }
+        const std::uint32_t first_query =
+            queries != nullptr ? queries->first_query + 2U * static_cast<std::uint32_t>(ordinal)
+                               : 0;
+        write_timestamp(first_query);
         record_barriers(command_buffer, planned.barriers_before, images);
         for (const PlannedBarrier& barrier : planned.barriers_before) {
             images[barrier.image_index].layout = barrier.new_layout;
@@ -350,6 +363,7 @@ bool execute_frame_graph(VkCommandBuffer command_buffer, const FramePlan& plan,
         if (has_scope) {
             vkCmdEndRendering(command_buffer);
         }
+        write_timestamp(first_query + 1);
         if (!recorded) {
             return false;
         }

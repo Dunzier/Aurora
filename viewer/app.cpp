@@ -1,6 +1,8 @@
 #include "app.hpp"
 
 #include <chrono>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -13,15 +15,34 @@ using namespace std::chrono_literals;
 // A minimized window has no image to present, so FIFO no longer paces the
 // loop; sleep instead of spinning until the window is restored.
 constexpr auto kMinimizedFrameInterval = 16ms;
+constexpr auto kGpuTimingLogInterval = 5s;
 
 std::string window_resize_message(WindowSize size) {
     return "window resized to " + std::to_string(size.width) + 'x' + std::to_string(size.height);
 }
 
+std::string milliseconds_text(double milliseconds) {
+    std::ostringstream stream;
+    stream << std::fixed << std::setprecision(3) << milliseconds;
+    return stream.str();
+}
+
+std::string gpu_timing_message(const GpuTiming& timing) {
+    if (!timing.available) {
+        return "GPU timing: unavailable";
+    }
+    std::string message =
+        "GPU timing: " + milliseconds_text(timing.total_milliseconds) + " ms total";
+    for (const GpuPassTiming& pass : timing.passes) {
+        message += ", " + pass.name + ' ' + milliseconds_text(pass.milliseconds) + " ms";
+    }
+    return message;
+}
+
 }  // namespace
 
 int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
-        std::string_view scene_path, std::string_view window_title, Logger& logger) {
+        std::string_view scene_path, std::string_view window_title, Logger& logger, Clock clock) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -71,6 +92,7 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
         }
     });
 
+    auto next_gpu_timing_log = clock() + kGpuTimingLogInterval;
     while (window->pump_events()) {
         if (minimized) {
             std::this_thread::sleep_for(kMinimizedFrameInterval);
@@ -83,6 +105,12 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
             engine->shutdown();
             window->close();
             return 1;
+        }
+
+        const auto now = clock();
+        if (now >= next_gpu_timing_log) {
+            logger.info(gpu_timing_message(engine->gpu_timing()));
+            next_gpu_timing_log = now + kGpuTimingLogInterval;
         }
     }
 

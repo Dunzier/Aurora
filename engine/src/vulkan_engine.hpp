@@ -4,6 +4,8 @@
 
 #include <memory>
 
+#include "gpu_timing.hpp"
+
 namespace aurora::detail {
 
 // Creates the Vulkan-backed engine facade. Vulkan work happens in initialize,

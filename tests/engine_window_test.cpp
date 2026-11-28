@@ -40,8 +40,19 @@ AURORA_TEST(engine_initializes_renders_resizes_and_shuts_down_on_a_win32_window)
     }
 
     CHECK(!engine->device().name.empty());
+    CHECK(!engine->gpu_timing().available);
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    }
+
+    // Timestamps are read after the frame fence, so the snapshot becomes
+    // available once a clear frame has completed.
+    const aurora::GpuTiming& clear_timing = engine->gpu_timing();
+    CHECK(clear_timing.available);
+    CHECK(clear_timing.total_milliseconds >= 0.0);
+    CHECK_EQ(clear_timing.passes.size(), std::size_t{1});
+    if (clear_timing.passes.size() == 1) {
+        CHECK_STR_EQ(clear_timing.passes[0].name, "clear");
     }
 
     const aurora::WindowSize first_resize = aurora::test::resize_win32_window(*window, 500, 400);
@@ -141,6 +152,18 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
     }
+
+    // A synthesized key light makes the imported scene shadow-casting, so its
+    // frames carry both stable scene passes.
+    const aurora::GpuTiming& scene_timing = engine->gpu_timing();
+    CHECK(scene_timing.available);
+    CHECK(scene_timing.total_milliseconds >= 0.0);
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{2});
+    if (scene_timing.passes.size() == 2) {
+        CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
+        CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
+    }
+
     const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 500, 400);
     CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
@@ -221,6 +244,7 @@ AURORA_TEST(engine_can_initialize_again_after_shutdown) {
             return;
         }
         CHECK(!engine->device().name.empty());
+        CHECK(!engine->gpu_timing().available);
         CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
         // Render a shadow-casting scene so the recreated depth/shadow images
         // and frame descriptor set are exercised, not just the clear path.

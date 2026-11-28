@@ -4,6 +4,7 @@
 #include <aurora/engine.hpp>
 #include <aurora/window.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <sstream>
@@ -47,7 +48,24 @@ struct RunTrace {
     std::string resize_error = "resize refused";
     aurora::DeviceInfo device{.name = "Aurora Test Device",
                               .type = aurora::DeviceType::DiscreteGpu};
+    aurora::GpuTiming gpu_timing;
 };
+
+std::size_t count_occurrences(const std::string& text, std::string_view needle) {
+    std::size_t count = 0;
+    for (std::size_t position = text.find(needle); position != std::string::npos;
+         position = text.find(needle, position + needle.size())) {
+        ++count;
+    }
+    return count;
+}
+
+aurora::viewer::Clock one_second_per_call(std::chrono::steady_clock::time_point& now) {
+    return [&now] {
+        now += std::chrono::seconds{1};
+        return now;
+    };
+}
 
 constexpr aurora::NativeWindowHandle kTestWindow{aurora::NativeWindowKind::Win32, 0x1234};
 constexpr aurora::WindowSize kTestWindowSize{320, 200};
@@ -161,6 +179,10 @@ public:
 
     [[nodiscard]] const aurora::DeviceInfo& device() const noexcept override {
         return trace_->device;
+    }
+
+    [[nodiscard]] const aurora::GpuTiming& gpu_timing() const noexcept override {
+        return trace_->gpu_timing;
     }
 
 private:
@@ -448,4 +470,61 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_a_scene_render_fails) {
     CHECK(trace.events ==
           (std::vector<std::string>{"engine.initialize", "engine.load_scene", "window.title",
                                     "engine.render_scene", "engine.shutdown", "window.close"}));
+}
+
+AURORA_TEST(viewer_does_not_log_gpu_timing_before_five_seconds) {
+    RunTrace trace;
+    trace.pump_results = {true, true, true, false};
+    trace.gpu_timing.available = true;
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+    std::chrono::steady_clock::time_point now;
+
+    const int exit_code =
+        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), kScenePath,
+                            kWindowTitle, logger, one_second_per_call(now));
+
+    CHECK_EQ(exit_code, 0);
+    CHECK_EQ(trace.scene_render_calls, 3);
+    CHECK(output.str().find("GPU timing:") == std::string::npos);
+}
+
+AURORA_TEST(viewer_logs_the_gpu_timing_snapshot_every_five_seconds) {
+    RunTrace trace;
+    trace.pump_results = {true, true, true, true, true, true, true, true, true, true, false};
+    trace.gpu_timing.available = true;
+    trace.gpu_timing.total_milliseconds = 1.5;
+    trace.gpu_timing.passes = {{.name = "shadow", .milliseconds = 0.5},
+                               {.name = "opaque", .milliseconds = 1.0}};
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+    std::chrono::steady_clock::time_point now;
+
+    const int exit_code =
+        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), kScenePath,
+                            kWindowTitle, logger, one_second_per_call(now));
+
+    CHECK_EQ(exit_code, 0);
+    CHECK_EQ(trace.scene_render_calls, 10);
+    CHECK_EQ(count_occurrences(output.str(), "GPU timing: 1.500 ms total, shadow 0.500 ms, "
+                                             "opaque 1.000 ms"),
+             std::size_t{2});
+}
+
+AURORA_TEST(viewer_logs_an_unavailable_gpu_timing_snapshot) {
+    RunTrace trace;
+    trace.pump_results = {true, true, true, true, true, false};
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+    std::chrono::steady_clock::time_point now;
+
+    const int exit_code =
+        aurora::viewer::run(make_window_factory(trace), make_engine_factory(trace), kScenePath,
+                            kWindowTitle, logger, one_second_per_call(now));
+
+    CHECK_EQ(exit_code, 0);
+    CHECK_EQ(count_occurrences(output.str(), "GPU timing: unavailable"), std::size_t{1});
 }

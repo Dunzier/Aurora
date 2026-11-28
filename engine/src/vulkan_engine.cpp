@@ -173,20 +173,16 @@ bool supports_render_features(VkPhysicalDevice device) {
 // device needs only one queue.
 bool find_graphics_present_family(VkPhysicalDevice device, VkSurfaceKHR surface,
                                   std::uint32_t& family) {
-    std::uint32_t count = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
-    std::vector<VkQueueFamilyProperties> families(count);
-    vkGetPhysicalDeviceQueueFamilyProperties(device, &count, families.data());
-
-    for (std::uint32_t index = 0; index < count; ++index) {
+    const std::vector<VkQueueFamilyProperties> families = queue_family_properties(device);
+    for (std::size_t index = 0; index < families.size(); ++index) {
         if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) {
             continue;
         }
         VkBool32 present_supported = VK_FALSE;
-        const VkResult result =
-            vkGetPhysicalDeviceSurfaceSupportKHR(device, index, surface, &present_supported);
+        const VkResult result = vkGetPhysicalDeviceSurfaceSupportKHR(
+            device, static_cast<std::uint32_t>(index), surface, &present_supported);
         if (result == VK_SUCCESS && present_supported == VK_TRUE) {
-            family = index;
+            family = static_cast<std::uint32_t>(index);
             return true;
         }
     }
@@ -322,6 +318,9 @@ public:
     [[nodiscard]] const DeviceInfo& device() const noexcept override {
         return device_info_;
     }
+    [[nodiscard]] const GpuTiming& gpu_timing() const noexcept override {
+        return gpu_timing_.snapshot();
+    }
 
 private:
     [[nodiscard]] bool is_initialized() const noexcept override {
@@ -348,6 +347,8 @@ private:
                                             const asset::LoadedScene* scene, std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
+    static_assert(kFramesInFlight == GpuTimingRecorder::kFramesInFlight,
+                  "GPU timing keeps one query set per frame in flight");
 
     bool initialized_ = false;
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
@@ -369,6 +370,7 @@ private:
     DeviceInfo device_info_{};
     GraphResourcePool graph_resources_;
     SceneRenderer scene_renderer_;
+    GpuTimingRecorder gpu_timing_;
 };
 
 EngineStatus VulkanEngine::initialize(const EngineDesc& desc, std::string& error) {
@@ -432,6 +434,9 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     queue_family_ = candidate.queue_family;
     physical_device_ = candidate.physical_device;
     window_size_ = desc.size;
+    // Timing is optional: a queue without timestamp support still renders and
+    // reports an unavailable snapshot.
+    static_cast<void>(gpu_timing_.create(physical_device_, device_, queue_family_));
 
     VkCommandPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -697,7 +702,11 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     if (!build_frame_plan(image_descs, pass_descs, plan, error)) {
         return false;
     }
-    if (!execute_frame_graph(command_buffer, plan, graph_passes, images, extent, error)) {
+    const PassQueryRange pass_queries =
+        gpu_timing_.begin_frame(command_buffer, current_frame_, plan.passes);
+    if (!execute_frame_graph(command_buffer, plan, graph_passes, images, extent, error,
+                             &pass_queries)) {
+        gpu_timing_.discard_frame(current_frame_);
         return false;
     }
     if (draws_scene) {
@@ -721,8 +730,11 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     const std::array<PlannedBarrier, 1> present_barrier{present};
     record_barriers(command_buffer, present_barrier, std::span<const GraphImage>(images).first(1));
 
+    gpu_timing_.end_frame(command_buffer, current_frame_);
     result = vkEndCommandBuffer(command_buffer);
     if (result != VK_SUCCESS) {
+        // The frame will not be submitted, so its queries never complete.
+        gpu_timing_.discard_frame(current_frame_);
         error = vk_failure("vkEndCommandBuffer", result);
         return false;
     }
@@ -768,6 +780,9 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
         error = vk_failure("vkWaitForFences", result);
         return EngineStatus::VulkanError;
     }
+    // The fence proves this slot's timestamps are written; reading them now
+    // never blocks on query availability.
+    gpu_timing_.collect(device_, current_frame_);
 
     std::uint32_t image_index = 0;
     result = vkAcquireNextImageKHR(device_, swapchain_.handle(), UINT64_MAX,
@@ -896,6 +911,7 @@ void VulkanEngine::shutdown_impl() noexcept {
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
     }
+    gpu_timing_.destroy(device_);
     scene_renderer_.destroy(device_);
     graph_resources_.destroy(device_);
     if (device_ != VK_NULL_HANDLE) {

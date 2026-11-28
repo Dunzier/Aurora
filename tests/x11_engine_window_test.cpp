@@ -45,8 +45,17 @@ AURORA_TEST(engine_initializes_and_renders_on_an_x11_window) {
     }
 
     CHECK(!engine->device().name.empty());
+    CHECK(!engine->gpu_timing().available);
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
+    }
+
+    const aurora::GpuTiming& clear_timing = engine->gpu_timing();
+    CHECK(clear_timing.available);
+    CHECK(clear_timing.total_milliseconds >= 0.0);
+    CHECK_EQ(clear_timing.passes.size(), std::size_t{1});
+    if (clear_timing.passes.size() == 1) {
+        CHECK_STR_EQ(clear_timing.passes[0].name, "clear");
     }
 
     engine->shutdown();
@@ -84,6 +93,15 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
 
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    const aurora::GpuTiming& scene_timing = engine->gpu_timing();
+    CHECK(scene_timing.available);
+    CHECK(scene_timing.total_milliseconds >= 0.0);
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{2});
+    if (scene_timing.passes.size() == 2) {
+        CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
+        CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
     }
 
     Display* display = XOpenDisplay(nullptr);
@@ -181,6 +199,7 @@ AURORA_TEST(engine_can_initialize_again_after_shutdown_on_an_x11_window) {
             return;
         }
         CHECK(!engine->device().name.empty());
+        CHECK(!engine->gpu_timing().available);
         CHECK(engine->render_frame(error) == aurora::EngineStatus::Ok);
         engine->shutdown();
     }

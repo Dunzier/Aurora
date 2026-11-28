@@ -106,14 +106,25 @@ struct GraphPass {
 void record_barriers(VkCommandBuffer command_buffer, std::span<const PlannedBarrier> barriers,
                      std::span<const GraphImage> images);
 
+// GPU timestamp query range for one execution of the frame graph. The executor
+// writes one begin and end timestamp around each planned pass, in execution
+// order, at `first_query + 2 * index` and `first_query + 2 * index + 1`. The
+// caller owns the pool and reads the results after the frame's fence signals.
+// A null pool records nothing.
+struct PassQueryRange {
+    VkQueryPool pool = VK_NULL_HANDLE;
+    std::uint32_t first_query = 0;
+};
+
 // Executes a plan in order: each pass's barriers, then its dynamic-rendering
 // scope and record callback. `passes` is indexed by declaration index. Updates
-// each image's layout to its final planned layout. Returns false and fills
-// `error` when the plan and the declarations disagree or a pass fails.
+// each image's layout to its final planned layout. Records the pass timestamps
+// described by `queries` when it is non-null. Returns false and fills `error`
+// when the plan and the declarations disagree or a pass fails.
 [[nodiscard]] bool execute_frame_graph(VkCommandBuffer command_buffer, const FramePlan& plan,
                                        std::span<const GraphPass> passes,
                                        std::span<GraphImage> images, VkExtent2D extent,
-                                       std::string& error);
+                                       std::string& error, const PassQueryRange* queries = nullptr);
 
 // Owns the frame graph's persistent images: the swapchain-sized depth image,
 // recreated on resize, and the fixed-size four-layer shadow map. Both keep

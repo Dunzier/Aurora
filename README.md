@@ -1,6 +1,6 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The repository is currently a foundation build: the engine library, the Viewer, the test harness, and CI exist, but the renderer does not yet open a window or submit Vulkan work.
+Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The repository is currently a foundation build: the engine library, the Viewer, the window helper, the test harness, and CI exist, but the renderer does not yet submit Vulkan work. On Windows the Viewer opens a real window, reports resizes, and exits cleanly on close; the X11 backend and the Vulkan clear path are the next foundation tickets.
 
 The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
 
@@ -27,7 +27,7 @@ Tested on Ubuntu 24.04 with GCC 13.
 sudo apt install build-essential cmake ninja-build
 ```
 
-The current foundation build does not use Vulkan or X11; those prerequisites arrive with the renderer tickets.
+The current foundation build does not use Vulkan or X11; those prerequisites arrive with the renderer and X11 window tickets.
 
 ## Build and test
 
@@ -68,7 +68,14 @@ For release, substitute `linux-gcc-release` in all three commands.
 ./build/linux-gcc-debug/aurora-viewer           # Linux
 ```
 
-The Viewer prints the Aurora version and exits with status 0.
+On Windows the Viewer opens a window titled with the Aurora version. Resize it freely — resizes are logged to stdout — and close it to exit with status 0. The Linux Viewer builds against the same window interface, but its X11 backend is not implemented yet, so it reports that no window backend is available and exits non-zero.
+
+Pass `--version` to print the Aurora version and exit with status 0 without opening a window:
+
+```sh
+./build/windows-msvc-debug/aurora-viewer.exe --version   # Windows
+./build/linux-gcc-debug/aurora-viewer --version           # Linux
+```
 
 Warnings in Aurora's own code are build errors by default. For local experimentation you can relax that with
 `-DAURORA_WARNINGS_AS_ERRORS=OFF` on the configure step; CI keeps it on.
@@ -78,6 +85,7 @@ Warnings in Aurora's own code are build errors by default. For local experimenta
 ```
 engine/include/aurora/   public headers — the product's API
 engine/src/              engine implementation
+platform/win32/          Win32 window backend
 viewer/                  reference application
 tests/                   unit tests and the hand-written test harness
 CMakePresets.json        configure, build, and test presets
@@ -100,6 +108,16 @@ Aurora's hand-written math library lives in [`engine/include/aurora/math.hpp`](e
 
 Tests use a hand-written harness in [`tests/harness.hpp`](tests/harness.hpp) — registration via `AURORA_TEST`, assertions via `CHECK`, `CHECK_EQ`, `CHECK_STR_EQ`, and `CHECK_NEAR` — with no third-party test framework. The math tests add tolerance comparisons for vectors, matrices, and quaternions in [`tests/math_test_utils.hpp`](tests/math_test_utils.hpp). `ctest` runs the unit-test executable; inside it, every registered test runs and a non-zero exit status reports failure.
 
+Real-window tests are opt-in because they need a desktop and CI has none:
+
+```sh
+cmake --preset windows-msvc-debug -DAURORA_WINDOW_TESTS=ON
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug
+```
+
+They create a hidden Win32 window, resize it through `SetWindowPos`, verify the resize callback, and close it with `WM_CLOSE`. The Viewer's event-loop tests use a fake window and always run.
+
 ## Continuous integration
 
-GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. Warnings in Aurora's own code fail the build.
+GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. Warnings in Aurora's own code fail the build. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window check runs locally.

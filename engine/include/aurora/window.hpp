@@ -1,0 +1,71 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace aurora {
+
+// Which operating system produced a native window handle.
+enum class NativeWindowKind {
+    Win32,
+    X11,
+};
+
+// A native window handle the host application can hand to the engine: an HWND
+// on Win32 and an X11 Window on Linux. The engine interprets `value` according
+// to `kind`.
+struct NativeWindowHandle {
+    NativeWindowKind kind = NativeWindowKind::Win32;
+    std::uintptr_t value = 0;
+};
+
+// Client-area size in pixels.
+struct WindowSize {
+    int width = 0;
+    int height = 0;
+
+    friend bool operator==(const WindowSize&, const WindowSize&) = default;
+};
+
+struct WindowDesc {
+    std::string title;
+    WindowSize size;
+    bool visible = true;
+};
+
+// An operating-system window owned by the host application. The platform
+// backend is chosen at build time; application code only sees this interface.
+class Window {
+public:
+    using ResizeCallback = std::function<void(WindowSize)>;
+
+    Window() = default;
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    virtual ~Window() = default;
+
+    // Creates a platform window. Returns nullptr and fills `error` when the
+    // window cannot be created, including on platforms without a backend.
+    [[nodiscard]] static std::unique_ptr<Window> create(const WindowDesc& desc, std::string& error);
+
+    // Drains pending OS messages and dispatches client-area size changes to
+    // the resize callback. Returns false once the user has asked for the
+    // window to close.
+    [[nodiscard]] virtual bool pump_events() = 0;
+
+    // Current client-area size in pixels; zero while the window is minimized.
+    [[nodiscard]] virtual WindowSize size() const = 0;
+
+    // Native handle suitable for handing to the renderer.
+    [[nodiscard]] virtual NativeWindowHandle native_handle() const = 0;
+
+    // Registers the function invoked when the client area changes size.
+    virtual void set_resize_callback(ResizeCallback callback) = 0;
+
+    // Destroys the native window. Safe to call more than once.
+    virtual void close() = 0;
+};
+
+}  // namespace aurora

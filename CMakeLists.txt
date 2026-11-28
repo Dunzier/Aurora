@@ -4,8 +4,14 @@ project(Aurora VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
 
+find_package(Threads REQUIRED)
+
 option(AURORA_WARNINGS_AS_ERRORS
     "Treat compiler warnings in Aurora's own code as errors" ON)
+
+# Real-window tests need a desktop. CI leaves them off; developers opt in.
+option(AURORA_WINDOW_TESTS
+    "Build tests that open a real platform window (requires a desktop)" OFF)
 
 # Shared warning and language settings for targets owned by this repository.
 # Applied PRIVATE so consumers of the Aurora library do not inherit them.
@@ -43,6 +49,7 @@ configure_file(
 add_library(aurora STATIC
     engine/src/log.cpp
     engine/src/version.cpp
+    engine/src/window.cpp
 )
 add_library(Aurora::aurora ALIAS aurora)
 
@@ -50,12 +57,27 @@ target_include_directories(aurora
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>
         $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/generated>
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/engine/src
 )
+
+# The window helper dispatches to a hand-written platform backend at build time.
+if(WIN32)
+    target_sources(aurora PRIVATE platform/win32/window.cpp)
+    target_compile_definitions(aurora PRIVATE UNICODE _UNICODE)
+    target_link_libraries(aurora PRIVATE user32)
+endif()
 
 target_link_libraries(aurora PRIVATE aurora_project_options)
 
+# The Viewer's event loop lives in its own target so tests can drive it with a
+# fake window.
+add_library(aurora_viewer_app STATIC viewer/app.cpp)
+target_include_directories(aurora_viewer_app PUBLIC ${PROJECT_SOURCE_DIR}/viewer)
+target_link_libraries(aurora_viewer_app PUBLIC aurora PRIVATE aurora_project_options Threads::Threads)
+
 add_executable(aurora-viewer viewer/main.cpp)
-target_link_libraries(aurora-viewer PRIVATE aurora aurora_project_options)
+target_link_libraries(aurora-viewer PRIVATE aurora_viewer_app aurora_project_options)
 
 if(BUILD_TESTING)
     add_executable(aurora_tests
@@ -67,9 +89,16 @@ if(BUILD_TESTING)
         tests/transform_test.cpp
         tests/vec_test.cpp
         tests/version_test.cpp
+        tests/viewer_app_test.cpp
+        tests/window_test.cpp
     )
     target_include_directories(aurora_tests PRIVATE tests)
-    target_link_libraries(aurora_tests PRIVATE aurora aurora_project_options)
+    target_link_libraries(aurora_tests PRIVATE aurora aurora_viewer_app aurora_project_options)
+
+    if(WIN32 AND AURORA_WINDOW_TESTS)
+        target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp)
+        target_link_libraries(aurora_tests PRIVATE user32)
+    endif()
 
     add_test(NAME aurora_tests COMMAND aurora_tests)
 

@@ -38,3 +38,7 @@ _Avoid_: Temporary buffer
 **Viewer**:
 The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
 _Avoid_: Demo app, editor
+
+**Window**:
+An operating-system window owned by the host application. The window helper creates it, pumps its events, reports resizes, and exposes its native handle; the engine renders into it but never creates it.
+_Avoid_: Surface (the Vulkan presentation object), canvas

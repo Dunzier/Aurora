@@ -63,6 +63,46 @@ _Avoid_: Sun, infinite light
 The Directional light that provides a Scene's primary illumination. An imported Asset that defines no lights receives a key light from Aurora.
 _Avoid_: Main light, default light
 
+**Environment**:
+The HDR image a Scene uses for image-based lighting and as its Skybox. A Scene names at most one.
+_Avoid_: HDRI, skybox map
+
+**Image-based lighting (IBL)**:
+Illumination a Scene receives from its Environment, in diffuse and specular parts, added to the light from its Lights.
+_Avoid_: Ambient light, reflection mapping
+
+**Environment map**:
+The prepared form of an Environment that the renderer samples for image-based light.
+_Avoid_: Cubemap, env cube
+
+**Irradiance map**:
+The part of an Environment map that supplies diffuse image-based light.
+_Avoid_: Diffuse map
+
+**Prefiltered environment map**:
+The part of an Environment map that supplies specular image-based light at each roughness.
+_Avoid_: Specular map, PMREM
+
+**BRDF LUT**:
+The engine-wide lookup that weights specular image-based light by a Material's reflectivity and the viewing geometry.
+_Avoid_: DFG LUT, BRDF texture
+
+**Skybox**:
+The visible rendering of a Scene's Environment behind its geometry.
+_Avoid_: Background, sky
+
+**Environment intensity**:
+The Scene setting that scales an Environment's light and the Skybox, independently of Exposure.
+_Avoid_: Exposure, brightness
+
+**Exposure**:
+The Scene setting that linearly scales the whole frame before Tone mapping.
+_Avoid_: Brightness, environment intensity
+
+**Tone mapping**:
+The step that maps a Scene's linear radiance to displayable values.
+_Avoid_: Color grading, gamma correction
+
 **Handle**:
 An opaque, user-facing reference to an engine-owned object such as a node, mesh, material, or texture.
 _Avoid_: Pointer, ID

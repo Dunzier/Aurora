@@ -159,6 +159,14 @@ add_library(aurora STATIC
 target_link_libraries(aurora PRIVATE Vulkan::Vulkan aurora_asset)
 add_library(Aurora::aurora ALIAS aurora)
 
+if(MSVC)
+    # Delay-load the Vulkan loader so a missing vulkan-1.dll becomes a
+    # descriptive initialize error instead of a process-start failure. The
+    # engine probes the loader first; delayimp supplies the helper.
+    target_link_options(aurora INTERFACE "/DELAYLOAD:vulkan-1.dll")
+    target_link_libraries(aurora INTERFACE delayimp)
+endif()
+
 target_include_directories(aurora
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>
@@ -225,6 +233,7 @@ if(BUILD_TESTING)
         tests/vec_test.cpp
         tests/version_test.cpp
         tests/viewer_app_test.cpp
+        tests/vulkan_common_test.cpp
         tests/window_test.cpp
     )
     target_include_directories(aurora_tests PRIVATE tests ${PROJECT_SOURCE_DIR}/engine/src)
@@ -238,6 +247,11 @@ if(BUILD_TESTING)
         target_sources(aurora_tests PRIVATE tests/win32_window_test.cpp tests/engine_window_test.cpp)
         target_link_libraries(aurora_tests PRIVATE user32)
 
+        add_test(NAME viewer_loader_acceptance
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_loader.ps1
+                -Viewer $<TARGET_FILE:aurora-viewer>
+        )
         add_test(NAME viewer_window_acceptance
             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
                 -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1

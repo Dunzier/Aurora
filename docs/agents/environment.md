@@ -162,9 +162,12 @@ On this machine both SDKs were staged without root:
 ## Smoke run
 
 `aurora-smoke` is the local acceptance check for the real Vulkan path. It loads
-`assets/fixtures/solid.glb`, renders, resizes, then re-initializes, reloads,
-and renders again. Run it from the repository root so the asset path resolves.
-It needs a display, a Vulkan driver, and the validation environment:
+`assets/fixtures/solid.glb`, renders, drives a resize burst (three alternating
+sizes, one larger than the initial window), reports the zero size of a
+minimized window and renders through it, restores the size, then
+re-initializes, reloads, and renders again. Run it from the repository root so
+the asset path resolves. It needs a display, a Vulkan driver, and the
+validation environment:
 
 ```sh
 # Windows (Git Bash, from the repository root)

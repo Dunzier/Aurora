@@ -11,10 +11,18 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr int kFramesBeforeResize = 3;
-constexpr int kFramesAfterResize = 3;
+constexpr int kFramesBeforeResizeBurst = 3;
+constexpr int kFramesAfterResizeBurst = 2;
+constexpr int kFramesAfterRestore = 2;
 constexpr int kFramesAfterSecondLifecycle = 1;
-constexpr WindowSize kResizedSize{800, 600};
+// Alternating sizes, the first larger than the smoke window's initial client
+// area, so recreation grows and shrinks the swapchain in quick succession.
+constexpr WindowSize kResizeBurst[] = {
+    {960, 720},
+    {480, 360},
+    {800, 600},
+};
+constexpr WindowSize kMinimizedSize{0, 0};
 constexpr auto kResizeTimeout = 5s;
 constexpr auto kResizePollInterval = 10ms;
 
@@ -109,24 +117,53 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
     }
     logger.info("scene: " + std::string(scene_path));
 
-    if (!render_frames(*window, *engine, scene, kFramesBeforeResize, error)) {
+    if (!render_frames(*window, *engine, scene, kFramesBeforeResizeBurst, error)) {
         return fail("failed to render a frame: " + error);
     }
 
-    logger.info("resizing the window to " + size_text(kResizedSize));
-    if (!window->set_size(kResizedSize, error)) {
-        return fail("failed to resize the window: " + error);
+    // A rapid burst of alternating sizes: each one is observed, forwarded to
+    // the engine, and followed by a frame that proves the recreated swapchain
+    // presents. The one-off frame keeps the run short while still exercising
+    // consecutive recreations.
+    WindowSize current_size = initial_size;
+    for (const WindowSize requested : kResizeBurst) {
+        logger.info("resizing the window to " + size_text(requested));
+        if (!window->set_size(requested, error)) {
+            return fail("failed to resize the window: " + error);
+        }
+        WindowSize observed{};
+        if (!wait_for_resize(*window, current_size, observed, error)) {
+            return fail("failed to observe the window resize: " + error);
+        }
+        current_size = observed;
+        logger.info("window resized to " + size_text(observed));
+        if (engine->resize(observed, error) != EngineStatus::Ok) {
+            return fail("failed to resize the engine: " + error);
+        }
+        if (!render_frames(*window, *engine, scene, 1, error)) {
+            return fail("failed to render a frame: " + error);
+        }
     }
-    WindowSize resized{};
-    if (!wait_for_resize(*window, initial_size, resized, error)) {
-        return fail("failed to observe the window resize: " + error);
+    if (!render_frames(*window, *engine, scene, kFramesAfterResizeBurst, error)) {
+        return fail("failed to render a frame after the resize burst: " + error);
     }
-    logger.info("window resized to " + size_text(resized));
-    if (engine->resize(resized, error) != EngineStatus::Ok) {
-        return fail("failed to resize the engine: " + error);
+
+    // A minimized window reports zero client area. Drive that documented
+    // contract directly: the engine must pause and return Ok, then resume once
+    // the restored size arrives.
+    logger.info("window minimized: reporting a zero client size");
+    if (engine->resize(kMinimizedSize, error) != EngineStatus::Ok) {
+        return fail("failed to report the minimized window: " + error);
     }
-    if (!render_frames(*window, *engine, scene, kFramesAfterResize, error)) {
-        return fail("failed to render a frame: " + error);
+    if (!render_scene(*window, *engine, scene, error)) {
+        return fail("failed to render a frame while minimized: " + error);
+    }
+    logger.info("window restored to " + size_text(current_size));
+    if (engine->resize(current_size, error) != EngineStatus::Ok) {
+        return fail("failed to report the restored window: " + error);
+    }
+    if (!render_frames(*window, *engine, scene, kFramesAfterRestore, error)) {
+        return fail("failed to render a frame after the window was restored: " + error);
     }
 
     engine->shutdown();

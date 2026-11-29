@@ -17,7 +17,14 @@ namespace {
 
 constexpr aurora::NativeWindowHandle kTestWindow{aurora::NativeWindowKind::Win32, 0x1234};
 constexpr aurora::WindowSize kInitialWindowSize{320, 200};
-constexpr aurora::WindowSize kResizedWindowSize{800, 600};
+// Alternating sizes, the first larger than the initial client area.
+constexpr aurora::WindowSize kBurstWindowSizes[] = {
+    {960, 720},
+    {480, 360},
+    {800, 600},
+};
+constexpr aurora::WindowSize kFinalWindowSize{800, 600};
+constexpr aurora::WindowSize kMinimizedWindowSize{0, 0};
 constexpr std::string_view kScenePath = "assets/fixtures/solid.glb";
 
 struct SmokeTrace {
@@ -39,7 +46,8 @@ struct SmokeTrace {
     bool fail_set_size = false;
     std::string set_size_error = "the window manager rejected the resize";
     bool apply_size_request = true;
-    aurora::WindowSize applied_size = kResizedWindowSize;
+    // Observed sizes overriding the requested ones, one per set_size call.
+    std::vector<aurora::WindowSize> applied_sizes;
     bool fail_engine_create = false;
     std::string engine_create_error = "no engine backend";
     aurora::EngineStatus initialize_status = aurora::EngineStatus::Ok;
@@ -47,6 +55,8 @@ struct SmokeTrace {
     aurora::EngineStatus load_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus second_load_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus scene_render_status = aurora::EngineStatus::Ok;
+    // A zero-based render call index that fails, or a negative value for none.
+    int scene_render_failure_at = -1;
     aurora::EngineStatus resize_status = aurora::EngineStatus::Ok;
     std::string initialize_error = "initialize refused";
     std::string second_initialize_error = "reinitialize refused";
@@ -81,7 +91,12 @@ public:
             return false;
         }
         if (trace_->apply_size_request) {
-            size_ = trace_->applied_size;
+            const auto index = static_cast<std::size_t>(trace_->set_size_calls - 1);
+            if (index < trace_->applied_sizes.size()) {
+                size_ = trace_->applied_sizes[index];
+            } else {
+                size_ = size;
+            }
         }
         return true;
     }
@@ -152,12 +167,16 @@ public:
     }
 
     aurora::EngineStatus render_scene(aurora::SceneHandle, std::string& error) override {
+        const int call = trace_->scene_render_calls;
         ++trace_->scene_render_calls;
         trace_->events.push_back("engine.render_scene");
-        if (trace_->scene_render_status != aurora::EngineStatus::Ok) {
+        const bool fail = trace_->scene_render_status != aurora::EngineStatus::Ok ||
+                          trace_->scene_render_failure_at == call;
+        if (fail) {
             error = trace_->scene_render_error;
+            return aurora::EngineStatus::VulkanError;
         }
-        return trace_->scene_render_status;
+        return aurora::EngineStatus::Ok;
     }
 
     aurora::EngineStatus resize(aurora::WindowSize size, std::string& error) override {
@@ -215,42 +234,45 @@ AURORA_TEST(smoke_runs_the_full_sequence_and_returns_zero) {
     CHECK_EQ(trace.load_calls, 2);
     CHECK(trace.loaded_paths ==
           (std::vector<std::string>{std::string(kScenePath), std::string(kScenePath)}));
-    CHECK_EQ(trace.scene_render_calls, 7);
-    CHECK_EQ(trace.resize_calls, 1);
+    CHECK_EQ(trace.scene_render_calls, 12);
+    CHECK_EQ(trace.resize_calls, 5);
     CHECK_EQ(trace.shutdown_calls, 2);
-    CHECK_EQ(trace.set_size_calls, 1);
+    CHECK_EQ(trace.set_size_calls, 3);
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.initialize_descs[0].window.kind == kTestWindow.kind);
     CHECK(trace.initialize_descs[0].window.value == kTestWindow.value);
     CHECK(trace.initialize_descs[0].size == kInitialWindowSize);
-    CHECK(trace.initialize_descs[1].size == kResizedWindowSize);
-    CHECK(trace.size_requests == (std::vector<aurora::WindowSize>{kResizedWindowSize}));
-    CHECK(trace.engine_resizes == (std::vector<aurora::WindowSize>{kResizedWindowSize}));
+    CHECK(trace.initialize_descs[1].size == kFinalWindowSize);
+    CHECK(trace.size_requests ==
+          (std::vector<aurora::WindowSize>{kBurstWindowSizes[0], kBurstWindowSizes[1],
+                                           kBurstWindowSizes[2]}));
+    // The burst forwards each observed size, then the smoke run reports the
+    // zero size a minimized window has, and finally the restored size.
+    CHECK(trace.engine_resizes ==
+          (std::vector<aurora::WindowSize>{kBurstWindowSizes[0], kBurstWindowSizes[1],
+                                           kBurstWindowSizes[2], kMinimizedWindowSize,
+                                           kFinalWindowSize}));
     CHECK(trace.events == (std::vector<std::string>{
-                              "engine.initialize",
-                              "engine.load_scene",
-                              "engine.render_scene",
-                              "engine.render_scene",
-                              "engine.render_scene",
-                              "window.set_size",
-                              "engine.resize",
-                              "engine.render_scene",
-                              "engine.render_scene",
-                              "engine.render_scene",
-                              "engine.shutdown",
-                              "engine.initialize",
-                              "engine.load_scene",
-                              "engine.render_scene",
-                              "engine.shutdown",
-                              "window.close",
+                              "engine.initialize",   "engine.load_scene",   "engine.render_scene",
+                              "engine.render_scene", "engine.render_scene", "window.set_size",
+                              "engine.resize",       "engine.render_scene", "window.set_size",
+                              "engine.resize",       "engine.render_scene", "window.set_size",
+                              "engine.resize",       "engine.render_scene", "engine.render_scene",
+                              "engine.render_scene", "engine.resize",       "engine.render_scene",
+                              "engine.resize",       "engine.render_scene", "engine.render_scene",
+                              "engine.shutdown",     "engine.initialize",   "engine.load_scene",
+                              "engine.render_scene", "engine.shutdown",     "window.close",
                           }));
     CHECK(output.str().find("scene: ") != std::string::npos);
+    CHECK(output.str().find("window minimized") != std::string::npos);
+    CHECK(output.str().find("window restored") != std::string::npos);
     CHECK(output.str().find("smoke run passed") != std::string::npos);
 }
 
 AURORA_TEST(smoke_forwards_the_observed_window_size_to_the_engine) {
     SmokeTrace trace;
-    trace.applied_size = {760, 570};
+    // The window manager adjusts the first request; later requests apply as made.
+    trace.applied_sizes = {{760, 570}};
     std::ostringstream output;
     aurora::Logger logger(output);
 
@@ -258,9 +280,15 @@ AURORA_TEST(smoke_forwards_the_observed_window_size_to_the_engine) {
                                              kScenePath, logger);
 
     CHECK_EQ(exit_code, 0);
-    CHECK(trace.size_requests == (std::vector<aurora::WindowSize>{kResizedWindowSize}));
-    CHECK(trace.engine_resizes == (std::vector<aurora::WindowSize>{{760, 570}}));
-    CHECK(trace.initialize_descs[1].size == (aurora::WindowSize{760, 570}));
+    CHECK(trace.size_requests ==
+          (std::vector<aurora::WindowSize>{kBurstWindowSizes[0], kBurstWindowSizes[1],
+                                           kBurstWindowSizes[2]}));
+    CHECK(trace.engine_resizes == (std::vector<aurora::WindowSize>{{760, 570},
+                                                                   kBurstWindowSizes[1],
+                                                                   kBurstWindowSizes[2],
+                                                                   kMinimizedWindowSize,
+                                                                   kFinalWindowSize}));
+    CHECK(trace.initialize_descs[1].size == kFinalWindowSize);
     CHECK(output.str().find("window resized to 760x570") != std::string::npos);
 }
 
@@ -441,7 +469,7 @@ AURORA_TEST(smoke_returns_non_zero_when_the_second_initialization_fails) {
     CHECK(output.str().find("vkCreateInstance failed on the second cycle") != std::string::npos);
     CHECK_EQ(trace.initialize_calls, 2);
     CHECK_EQ(trace.load_calls, 1);
-    CHECK_EQ(trace.scene_render_calls, 6);
+    CHECK_EQ(trace.scene_render_calls, 11);
     CHECK_EQ(trace.shutdown_calls, 2);
     CHECK_EQ(trace.close_calls, 1);
 }
@@ -460,7 +488,27 @@ AURORA_TEST(smoke_returns_non_zero_when_the_second_scene_load_fails) {
     CHECK(output.str().find("the second load failed") != std::string::npos);
     CHECK_EQ(trace.initialize_calls, 2);
     CHECK_EQ(trace.load_calls, 2);
-    CHECK_EQ(trace.scene_render_calls, 6);
+    CHECK_EQ(trace.scene_render_calls, 11);
     CHECK_EQ(trace.shutdown_calls, 2);
+    CHECK_EQ(trace.close_calls, 1);
+}
+
+AURORA_TEST(smoke_returns_non_zero_when_the_frame_reported_as_minimized_fails) {
+    SmokeTrace trace;
+    // The render after the zero-size report is call 8, following three frames
+    // before the burst, one per burst size, and two after the burst.
+    trace.scene_render_failure_at = 8;
+    trace.scene_render_error = "vkAcquireNextImageKHR failed: VK_ERROR_DEVICE_LOST";
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = aurora::smoke::run(make_window_factory(trace), make_engine_factory(trace),
+                                             kScenePath, logger);
+
+    CHECK_EQ(exit_code, 1);
+    CHECK(output.str().find("failed to render a frame while minimized") != std::string::npos);
+    CHECK(output.str().find("VK_ERROR_DEVICE_LOST") != std::string::npos);
+    CHECK_EQ(trace.scene_render_calls, 9);
+    CHECK_EQ(trace.shutdown_calls, 1);
     CHECK_EQ(trace.close_calls, 1);
 }

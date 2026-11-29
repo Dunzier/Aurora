@@ -15,6 +15,23 @@
 
 namespace aurora::detail {
 
+bool ensure_vulkan_loader(std::string& error) {
+#if defined(_WIN32)
+    // The build delay-loads vulkan-1.dll (see CMakeLists.txt), so this probe
+    // runs before the delay-load thunks would fail with an unexplained
+    // exception. Naming the loader and the Win32 error keeps a missing or
+    // broken deployment diagnosable.
+    if (LoadLibraryW(L"vulkan-1.dll") == nullptr) {
+        error = "cannot load the Vulkan loader (vulkan-1.dll), Win32 error " +
+                std::to_string(GetLastError());
+        return false;
+    }
+#else
+    static_cast<void>(error);
+#endif
+    return true;
+}
+
 const char* platform_surface_extension() noexcept {
 #if defined(_WIN32)
     return VK_KHR_WIN32_SURFACE_EXTENSION_NAME;

@@ -420,7 +420,9 @@ echo %ERRORLEVEL% > "$exitPath"
         }
         if (-not $driver.WaitForExit(5000)) { throw "The Viewer did not exit after WM_CLOSE" }
 
-        $exitCode = (Get-Content $exitPath -Raw).Trim()
+        $exitText = Get-Content $exitPath -Raw -ErrorAction SilentlyContinue
+        if ($null -eq $exitText) { throw "The Viewer did not write its exit code" }
+        $exitCode = $exitText.Trim()
         if ($exitCode -ne "0") { throw "The Viewer exited with code $exitCode" }
 
         # The validation layer prints to stdout by default, so check both streams.
@@ -430,7 +432,8 @@ echo %ERRORLEVEL% > "$exitPath"
             throw "The Viewer produced validation errors: $($Matches[0])"
         }
 
-        $stdout = Get-Content $stdoutPath -Raw
+        $stdout = Get-Content $stdoutPath -Raw -ErrorAction SilentlyContinue
+        if ($null -eq $stdout) { throw "The Viewer produced no stdout output" }
         if ($stdout -notmatch [regex]::Escape("Aurora $ExpectedVersion")) {
             throw "The Viewer did not log 'Aurora $ExpectedVersion'"
         }

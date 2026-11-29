@@ -104,10 +104,13 @@ struct EngineDesc {
 //
 // The lifecycle is create -> initialize -> (render_frame | resize)* ->
 // shutdown. initialize, render_frame, and resize return a status and fill
-// `error` with a human-readable message on failure. shutdown is idempotent, so
-// hosts may call it after a failed initialize and more than once on the normal
-// path. After shutdown the engine may be initialized again, which creates
-// fresh Vulkan objects for the same or a different window.
+// `error` with a human-readable message on failure. A frame that fails stops
+// rendering: later frames return the same VulkanError until shutdown, because
+// the engine does not recover a lost device or an inconsistent swapchain.
+// shutdown is idempotent, so hosts may call it after a failed initialize and
+// more than once on the normal path. After shutdown the engine may be
+// initialized again, which creates fresh Vulkan objects for the same or a
+// different window.
 //
 // The engine is single-threaded: call its functions from the thread that owns
 // the window's platform connection.
@@ -126,13 +129,17 @@ public:
 
     // Creates the Vulkan instance, surface, device, and graphics/present
     // queue. On failure the engine releases anything it created and remains
-    // uninitialized.
+    // uninitialized. A missing loader, a loader older than Vulkan 1.3, or a
+    // device that lacks the required 1.3 features returns VulkanError with a
+    // descriptive message before any frame is rendered.
     [[nodiscard]] virtual EngineStatus initialize(const EngineDesc& desc, std::string& error) = 0;
 
     // Renders one frame: acquires a swapchain image, clears it, and presents
     // it. FIFO presentation paces the loop. Out-of-date and suboptimal results
     // are handled by recreating the swapchain. While the window is minimized
-    // this does nothing and returns Ok.
+    // this does nothing and returns Ok. A Vulkan failure returns a descriptive
+    // VulkanError and stops rendering: every later frame returns the same
+    // failure until shutdown and initialize, so hosts restart a failed engine.
     [[nodiscard]] virtual EngineStatus render_frame(std::string& error) = 0;
 
     // Tells the engine that the window's client area changed size. A zero size
@@ -152,9 +159,10 @@ public:
     // While initialized, a change recreates the multisampled colour and depth
     // targets, the single-sample HDR image, and the affected pipelines before
     // the next frame; the device is made idle first. A failed recreation
-    // returns VulkanError. While the window is minimized or its surface has no
-    // drawable area there is no frame to prepare, so the change waits for the
-    // swapchain recreation that follows the next restore.
+    // returns VulkanError and stops rendering until shutdown and initialize.
+    // While the window is minimized or its surface has no drawable area there
+    // is no frame to prepare, so the change waits for the swapchain recreation
+    // that follows the next restore.
     //
     // With more than one sample, the Skybox and opaque passes render into a
     // multisampled R16G16B16A16_SFLOAT colour image and multisampled depth,
@@ -176,9 +184,9 @@ public:
     // applies the scene's exposure and the ACES tone-mapping curve to the
     // swapchain, and presents. While multisampling, the Skybox and meshes
     // render into a multisampled image that is resolved into the HDR target
-    // first. It follows the same acquire/present, resize, and minimize
-    // behaviour as render_frame. The scene must belong to this engine. A scene
-    // without an active camera renders only the clear colour.
+    // first. It follows the same acquire/present, resize, minimize, and
+    // failure behaviour as render_frame. The scene must belong to this engine.
+    // A scene without an active camera renders only the clear colour.
     [[nodiscard]] virtual EngineStatus render_scene(SceneHandle scene, std::string& error);
 
     // Scene creation is CPU-side and legal before initialize. Each call

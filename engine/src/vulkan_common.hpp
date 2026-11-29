@@ -113,6 +113,16 @@ inline std::string api_version_string(std::uint32_t version) {
            std::to_string(VK_API_VERSION_PATCH(version));
 }
 
+// Why a Vulkan loader version cannot run Aurora, or an empty string when it
+// can. The engine requires Vulkan 1.3.
+inline std::string loader_version_error(std::uint32_t loader_version) {
+    if (loader_version >= VK_API_VERSION_1_3) {
+        return {};
+    }
+    return "Vulkan 1.3 is required but the installed loader supports " +
+           api_version_string(loader_version);
+}
+
 // True for 8-bit sRGB surface formats: the attachment encodes stored values
 // itself, so a pass writes linear colour. Other formats need the transfer
 // applied in the shader.

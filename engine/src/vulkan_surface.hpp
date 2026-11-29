@@ -14,6 +14,13 @@ namespace aurora::detail {
 // includes.
 [[nodiscard]] const char* platform_surface_extension() noexcept;
 
+// Checks that the platform's Vulkan loader can be loaded at runtime. On
+// Windows the loader is delay-loaded so a missing vulkan-1.dll becomes a
+// descriptive initialization error instead of a process-start failure; on the
+// other platforms the loader is an ordinary shared-library dependency the
+// operating system resolves before main.
+[[nodiscard]] bool ensure_vulkan_loader(std::string& error);
+
 // Owns the presentation surface for a host-owned window. The surface uses the
 // platform connection carried by the native window handle; that connection
 // must stay alive until the surface is destroyed.

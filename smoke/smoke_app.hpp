@@ -20,11 +20,13 @@ using WindowFactory = std::function<std::unique_ptr<Window>(std::string& error)>
 using EngineFactory = std::function<std::unique_ptr<Engine>(std::string& error)>;
 
 // Runs the non-interactive acceptance sequence: creates a window and engine,
-// initializes, loads `scene_path`, renders a fixed number of frames, resizes
-// the window once, renders again, shuts down, then initializes, loads the
-// scene again, renders one frame, and shuts down a second time. Returns 0
-// when every step succeeds and 1 when any step fails, logging the failure to
-// `logger`.
+// initializes, loads `scene_path`, renders a fixed number of frames, drives a
+// resize burst of several alternating client sizes and renders after each,
+// reports the zero size a minimized window has and renders (which must pause
+// and return Ok), restores the size and renders again, shuts down, then
+// initializes, loads the scene again, renders one frame, and shuts down a
+// second time. Returns 0 when every step succeeds and 1 when any step fails,
+// logging the failure to `logger`.
 int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
         std::string_view scene_path, Logger& logger);
 

@@ -4,7 +4,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Create an issue**: `gh issue create --title "..." --body-file <path>`, with a long body staged in a file outside the repository and deleted afterwards. Short bodies may use `--body "..."` or a heredoc; keep multi-kilobyte Markdown out of the command line, where long heredocs break. `gh issue edit` and `gh issue comment` accept `--body-file` too.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
@@ -13,7 +13,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
-- **Complete a ticket**: after the full checks, commit and push, then follow **Close** with the verification evidence; the comment names the commit and what passed.
+- **Complete a ticket**: after the full checks, commit and push, then follow **Close** with the verification evidence; the comment names the commit and what passed. An open ticket whose comments already report an implementing commit on main is complete: verify that commit against the exit criteria, then close the ticket; reimplement only when verification finds a gap.
 
 ## Ticket granularity
 
@@ -25,6 +25,12 @@ Work one ticket per run. A milestone, epic, or any issue with sub-issues is a **
 - **Close the parent** only when every sub-issue is closed; then comment with the milestone summary and close it.
 
 The **Frontier query** under **Wayfinding operations** produces the next startable child (open, unblocked, unassigned) when the user asks for "the next ticket" rather than a specific number. `/wayfinder` maps are the same shape with a `wayfinder:map` label.
+
+## Planning sequence
+
+A milestone map created while grilling is the spec's ticket graph. `/to-spec` publishes the spec into that map (rewriting its body) and applies `ready-for-agent`; `/to-tickets` then quizzes and reframes the existing sub-issues, leaving the parent body alone. Before publishing tickets, fetch the source issue's sub-issues: when they already exist, reconcile their titles, blocking edges, and acceptance criteria in place.
+
+A parent with open sub-issues is a map for work selection even when it carries `ready-for-agent`; that label serves `/implement-spec`, not the frontier query.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

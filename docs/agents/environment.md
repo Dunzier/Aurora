@@ -127,6 +127,21 @@ acceptance check samples the presented clear colour with `XGetImage`, like the
 Windows check, and also verifies the selected-device log, the resize, the exit
 code, and both output streams.
 
+## Performance host
+
+The public-demo bar is measured on the Windows host with its discrete NVIDIA
+GPU, not on WSL's lavapipe and not in CI. Capture the device and driver before
+recording a result:
+
+```sh
+vulkaninfo --summary | grep -E 'deviceName|driverVersion|apiVersion'
+nvidia-smi --query-gpu=name,driver_version --format=csv
+```
+
+`vulkaninfo` is the authoritative Vulkan view; `nvidia-smi` gives NVIDIA's
+driver number when it is on `PATH`. Record the output, the date, the preset,
+and the measured `gpu_timing()` snapshot in the milestone brief and README.
+
 ## Shader compiler (glslc)
 
 The engine compiles `engine/shaders/*.vert` and `*.frag` with `glslc` at build
@@ -177,12 +192,23 @@ The generated acceptance fixtures are `assets/fixtures/solid.glb` and
 on both and assert red dominance on the lit floor plus a significantly darker
 floor inside the occluder's shadow.
 
-To reproduce the CI validator job locally (development tool, not linked code):
+CI's `glTF Validator` job (`.github/workflows/ci.yml`) runs
+`./gltf_validator -r -a assets/` on every push. Confirm it on the commit under
+test before reproducing locally:
 
 ```sh
-wsl -e bash -lc 'mkdir -p /tmp/gltfval && cd /tmp/gltfval && \
+gh run list --limit 30 --json databaseId,headSha --jq '.[] | select(.headSha | startswith("<sha>")) | .databaseId'
+gh run view <id> --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
+```
+
+To reproduce locally (development tool, not linked code), stage the official
+release under `~/tools/gltf-validator` and run it from there. Git Bash's `/tmp`
+is not WSL's `/tmp`, so keep staged tools under `~/tools`:
+
+```sh
+wsl -e bash -lc 'mkdir -p ~/tools/gltf-validator && cd ~/tools/gltf-validator && \
   curl -sSL -o v.tar.xz https://github.com/KhronosGroup/glTF-Validator/releases/download/2.0.0-dev.3.10/gltf_validator-2.0.0-dev.3.10-linux64.tar.xz && \
-  tar -xJf v.tar.xz && cd /mnt/e/dsh/01-engines/Aurora && /tmp/gltfval/gltf_validator -r -a assets/'
+  tar -xJf v.tar.xz && cd /mnt/e/dsh/01-engines/Aurora && ~/tools/gltf-validator/gltf_validator -r -a assets/'
 ```
 
 ## Formatting

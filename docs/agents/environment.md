@@ -188,11 +188,15 @@ Sample glTF assets live in `assets/` and decoder fixtures in
 tests need no network access. The headless suite reads them through the
 `AURORA_ASSETS_DIR` and `AURORA_TEST_FIXTURES_DIR` compile definitions.
 The generated acceptance fixtures are `assets/fixtures/solid.glb`,
-`assets/fixtures/lit-shadow.glb`, and `assets/fixtures/ibl-occlusion.glb`. The
-Windows and X11 drivers launch the Viewer on the first two and assert red
-dominance on the lit floor plus a significantly darker floor inside the
-occluder's shadow. The real-window engine tests pair the occlusion fixture with
-`assets/fixtures/ibl-sky.hdr` to check indirect light and occlusion.
+`assets/fixtures/lit-shadow.glb`, `assets/fixtures/ibl-occlusion.glb`, and
+`assets/fixtures/ibl.glb`. The Windows and X11 drivers launch the Viewer on
+`solid.glb` and `lit-shadow.glb` and assert red dominance on the lit floor plus
+a significantly darker floor inside the occluder's shadow. The IBL acceptance
+check runs `ibl.glb` twice, with `--environment none` and with
+`assets/fixtures/ibl-sky.hdr`, and compares the runs; the showcase acceptance
+launches the Viewer with no arguments on the bundled Showcase and Environment.
+The real-window engine tests pair the occlusion fixture with `ibl-sky.hdr` to
+check indirect light and occlusion.
 
 CI's `glTF Validator` job (`.github/workflows/ci.yml`) runs
 `./gltf_validator -r -a assets/` on every push. Confirm it on the commit under

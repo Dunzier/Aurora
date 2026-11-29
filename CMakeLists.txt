@@ -237,6 +237,7 @@ if(BUILD_TESTING)
                 -Viewer $<TARGET_FILE:aurora-viewer>
                 -ExpectedVersion ${PROJECT_VERSION}
                 -Scene ${PROJECT_SOURCE_DIR}/assets/fixtures/solid.glb
+                -Mode solid
         )
         add_test(NAME viewer_window_lit_shadow_acceptance
             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
@@ -245,6 +246,23 @@ if(BUILD_TESTING)
                 -ExpectedVersion ${PROJECT_VERSION}
                 -Scene ${PROJECT_SOURCE_DIR}/assets/fixtures/lit-shadow.glb
                 -Mode lit-shadow
+        )
+        add_test(NAME viewer_window_ibl_acceptance
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1
+                -Viewer $<TARGET_FILE:aurora-viewer>
+                -ExpectedVersion ${PROJECT_VERSION}
+                -Scene ${PROJECT_SOURCE_DIR}/assets/fixtures/ibl.glb
+                -Mode ibl
+                -Environment ${PROJECT_SOURCE_DIR}/assets/fixtures/ibl-sky.hdr
+        )
+        add_test(NAME viewer_window_showcase_acceptance
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File ${PROJECT_SOURCE_DIR}/tests/check_viewer_window.ps1
+                -Viewer $<TARGET_FILE:aurora-viewer>
+                -ExpectedVersion ${PROJECT_VERSION}
+                -Mode showcase
+                -WorkingDirectory ${PROJECT_SOURCE_DIR}
         )
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AURORA_WINDOW_TESTS)
         target_sources(aurora_tests PRIVATE tests/x11_window_test.cpp tests/x11_engine_window_test.cpp)
@@ -267,6 +285,26 @@ if(BUILD_TESTING)
                 ${PROJECT_VERSION}
                 ${PROJECT_SOURCE_DIR}/assets/fixtures/lit-shadow.glb
                 lit-shadow
+        )
+        add_test(NAME viewer_window_ibl_acceptance
+            COMMAND bash ${PROJECT_SOURCE_DIR}/tests/check_viewer_window_x11.sh
+                $<TARGET_FILE:aurora-viewer>
+                $<TARGET_FILE:aurora_x11_window_driver>
+                ${PROJECT_VERSION}
+                ${PROJECT_SOURCE_DIR}/assets/fixtures/ibl.glb
+                ibl
+                ${PROJECT_SOURCE_DIR}/assets/fixtures/ibl-sky.hdr
+        )
+        # The showcase kind launches the Viewer with no arguments, so it loads
+        # the bundled assets relative to the repository root; the scene path is
+        # passed only to keep the positional arguments uniform.
+        add_test(NAME viewer_window_showcase_acceptance
+            COMMAND bash ${PROJECT_SOURCE_DIR}/tests/check_viewer_window_x11.sh
+                $<TARGET_FILE:aurora-viewer>
+                $<TARGET_FILE:aurora_x11_window_driver>
+                ${PROJECT_VERSION}
+                ${PROJECT_SOURCE_DIR}/assets/showcase/ibl-showcase.glb
+                showcase
         )
     endif()
 

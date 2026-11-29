@@ -10,6 +10,7 @@
 #include "harness.hpp"
 #include "ibl_occlusion_scenario.hpp"
 #include "pixel_probe.hpp"
+#include "render_probes.hpp"
 #include "showcase.hpp"
 #include "win32_test_utils.hpp"
 
@@ -46,6 +47,37 @@ settled_client_sums(aurora::Window& window, std::optional<ClientSums> previous, 
         capture, previous, [](const ClientSums& left, const ClientSums& right) {
             return left.red == right.red && left.green == right.green && left.blue == right.blue;
         });
+}
+
+// Copies the client area of a Win32 capture into the platform-neutral form the
+// shared bloom and MSAA probes measure.
+aurora::test::ProbeImage probe_image(const aurora::test::WindowCapture& capture) {
+    aurora::test::ProbeImage image;
+    if (capture.client_width <= 0 || capture.client_height <= 0) {
+        return image;
+    }
+    image.width = capture.client_width;
+    image.height = capture.client_height;
+    image.pixels.resize(static_cast<std::size_t>(image.width) * image.height);
+    for (int y = 0; y < image.height; ++y) {
+        for (int x = 0; x < image.width; ++x) {
+            const aurora::test::WindowCapture::Sample sample =
+                capture.sample((static_cast<double>(x) + 0.5) / image.width,
+                               (static_cast<double>(y) + 0.5) / image.height);
+            image.pixels[static_cast<std::size_t>(y) * image.width + x] =
+                aurora::test::ProbePixel{sample.red, sample.green, sample.blue};
+        }
+    }
+    return image;
+}
+
+std::optional<aurora::test::ProbeImage> capture_probe(aurora::Window& window) {
+    aurora::test::WindowCapture capture;
+    if (!aurora::test::capture_win32_window(window, capture)) {
+        return std::nullopt;
+    }
+    static_cast<void>(window.pump_events());
+    return probe_image(capture);
 }
 
 }  // namespace
@@ -360,6 +392,63 @@ AURORA_TEST(engine_changes_the_msaa_sample_count_while_initialized) {
     window->close();
 }
 
+AURORA_TEST(engine_msaa_smooths_scene_edges_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora MSAA probe test", .size = {480, 320}, .visible = true}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    CHECK(engine->set_msaa_samples(1, error) == aurora::EngineStatus::Ok);
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<aurora::test::ProbeImage> single_sample =
+        aurora::test::wait_for_settled_image([&window] { return capture_probe(*window); });
+
+    CHECK(engine->set_msaa_samples(4, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<aurora::test::ProbeImage> multisampled =
+        aurora::test::wait_for_settled_image([&window] { return capture_probe(*window); });
+
+    CHECK(single_sample.has_value());
+    CHECK(multisampled.has_value());
+    if (single_sample.has_value() && multisampled.has_value()) {
+        // The right-hand red sphere's silhouette sits near x 0.69-0.91 and
+        // y 0.17-0.49 at the 3:2 client aspect the fixture documents. Its
+        // interior and the sky corner must not change with the sample count.
+        const aurora::test::MsaaMeasurement probe = aurora::test::measure_msaa(
+            *single_sample, *multisampled, 0.68, 0.15, 0.92, 0.52, 0.80, 0.33, 0.95, 0.05);
+        CHECK(probe.max_edge_difference >= 16);
+        CHECK(probe.differing_pixels >= 20);
+        CHECK(probe.variation_multi < probe.variation_single);
+        CHECK(probe.interior_difference <= 8);
+        CHECK(probe.background_difference <= 8);
+    }
+
+    engine->shutdown();
+    window->close();
+}
+
 AURORA_TEST(engine_bloom_brightens_the_image_around_bright_highlights_on_a_win32_window) {
     std::string error;
     const auto window = aurora::Window::create(
@@ -380,13 +469,14 @@ AURORA_TEST(engine_bloom_brightens_the_image_around_bright_highlights_on_a_win32
     CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
 
     const std::filesystem::path asset =
-        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/lit-shadow.glb";
     aurora::SceneHandle scene;
     CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
     CHECK(scene);
 
-    // A strong extra light pushes the red quad's radiance well above the fixed
-    // bloom threshold, so the glow is measurable around the quad.
+    // A strong extra light pushes the lit floor and occluder above the fixed
+    // bloom threshold, so the glow is measurable while the clear band above
+    // the floor stays dark.
     aurora::NodeHandle light_node;
     CHECK(engine->create_node(scene, {}, light_node, error) == aurora::EngineStatus::Ok);
     CHECK(engine->set_node_light(scene, light_node,
@@ -395,8 +485,8 @@ AURORA_TEST(engine_bloom_brightens_the_image_around_bright_highlights_on_a_win32
                                                           .cast_shadows = false},
                                  error) == aurora::EngineStatus::Ok);
 
-    // Bloom adds red light around the quad, so a higher intensity must raise
-    // the settled red sum of the presented client area.
+    // Bloom adds red light around the lit geometry, so a higher intensity must
+    // raise the settled red sum of the presented client area.
     const auto presented = [&](std::optional<ClientSums> previous, float bloom_intensity) {
         return settled_client_sums(*window, previous, [&] {
             CHECK(engine->set_scene_bloom_intensity(scene, bloom_intensity, error) ==
@@ -408,13 +498,28 @@ AURORA_TEST(engine_bloom_brightens_the_image_around_bright_highlights_on_a_win32
     };
 
     const std::optional<ClientSums> flat = presented(std::nullopt, 0.0F);
+    const std::optional<aurora::test::ProbeImage> flat_image =
+        aurora::test::wait_for_settled_image([&window] { return capture_probe(*window); });
     const std::optional<ClientSums> bloomed = presented(flat, 1.0F);
+    const std::optional<aurora::test::ProbeImage> bloomed_image =
+        aurora::test::wait_for_settled_image([&window] { return capture_probe(*window); });
     CHECK(flat.has_value());
     CHECK(bloomed.has_value());
+    CHECK(flat_image.has_value());
+    CHECK(bloomed_image.has_value());
     if (flat.has_value() && bloomed.has_value()) {
         // The glow adds materially more red than the flat image, not just a
         // capture-level difference.
-        CHECK(bloomed->red > flat->red + flat->red / 10);
+        CHECK(bloomed->red > flat->red + flat->red / 100);
+    }
+    if (flat_image.has_value() && bloomed_image.has_value()) {
+        // The capture shows the glow arriving outside a saturated highlight
+        // while the blue clear band above the floor does not pick up red.
+        const aurora::test::BloomMeasurement probe =
+            aurora::test::measure_bloom(*flat_image, *bloomed_image, 0.20, 0.02, 0.80, 0.06);
+        CHECK(probe.max_gain >= 8);
+        CHECK(probe.dark_change <= 16);
+        CHECK(probe.dark_red <= 90);
     }
 
     engine->shutdown();

@@ -48,7 +48,8 @@ renders through an HDR target with ACES tone mapping, bloom, and 4x MSAA.
   the window title.
 - `aurora-smoke` acceptance run with a resize burst and a minimize/restore
   cycle, and fail-well handling for device loss, out-of-memory, surface loss,
-  unsupported Vulkan versions, and a missing loader.
+  unsupported Vulkan versions, and a missing loader
+  ([ADR-0014](docs/adr/0014-fail-well-without-device-lost-recovery.md)).
 - In-repo handbook under `docs/guide/`: getting started, the public API,
   architecture, asset support, and status.
 - MIT licence, CONTRIBUTING, SECURITY, issue templates, and CI on Windows and

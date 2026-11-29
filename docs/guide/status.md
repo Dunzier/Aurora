@@ -29,7 +29,7 @@ CI is GPU-less and display-less. It builds debug and release on Windows and Linu
 
 ## Failure behaviour
 
-Aurora fails well but does not recover. Device loss, out-of-memory, surface loss, swapchain recreation failure, and other Vulkan failures during a frame return `EngineStatus::VulkanError` with the failing call and `VkResult` in the error string; the Viewer logs the message and exits non-zero. A failed frame stops rendering until `shutdown` and `initialize`, because a failed submission can leave synchronization objects that would hang a retry. Automatic device-lost recovery is out of scope: a host that wants to continue restarts the engine.
+Aurora fails well but does not recover. Device loss, out-of-memory, surface loss, swapchain recreation failure, and other Vulkan failures during a frame return `EngineStatus::VulkanError` with the failing call and `VkResult` in the error string; the Viewer logs the message and exits non-zero. A failed frame stops rendering until `shutdown` and `initialize`, even while the window is minimized, because a failed submission can leave synchronization objects that would hang a retry. Automatic device-lost recovery is out of scope: a host that wants to continue restarts the engine ([ADR-0014](../adr/0014-fail-well-without-device-lost-recovery.md)).
 
 Initialization rejects a Vulkan loader older than 1.3 and a device without the required Vulkan 1.3 features before any frame renders. On Windows the loader is delay-loaded, so a missing or broken `vulkan-1.dll` is a descriptive initialization error; on Linux the operating system reports a missing `libvulkan` before `main`.
 

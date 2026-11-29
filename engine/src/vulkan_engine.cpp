@@ -95,8 +95,18 @@ bool create_instance(VkInstance& instance, std::string& error) {
     if (!ensure_vulkan_loader(error)) {
         return false;
     }
+    // vkEnumerateInstanceVersion was added in Vulkan 1.1. Resolve it through
+    // vkGetInstanceProcAddr, which every loader exports, so a 1.0 loader is
+    // reported as too old instead of failing a delay-load or load-time symbol
+    // lookup.
+    const auto enumerate_version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+    if (enumerate_version == nullptr) {
+        error = loader_version_error(VK_MAKE_API_VERSION(0, 1, 0, 0));
+        return false;
+    }
     std::uint32_t loader_version = 0;
-    VkResult result = vkEnumerateInstanceVersion(&loader_version);
+    VkResult result = enumerate_version(&loader_version);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkEnumerateInstanceVersion", result);
         return false;
@@ -237,7 +247,7 @@ bool select_physical_device(VkInstance instance, VkSurfaceKHR surface, DeviceCan
         candidate.queue_family = family;
         vkGetPhysicalDeviceProperties(device, &candidate.properties);
         // The device features and dynamic rendering path require Vulkan 1.3.
-        if (candidate.properties.apiVersion < VK_API_VERSION_1_3) {
+        if (!device_version_supported(candidate.properties.apiVersion)) {
             continue;
         }
         if (!supports_render_features(device) || !surface_supports_swapchain(device, surface)) {
@@ -351,10 +361,16 @@ private:
 
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
-    // Records the failure that stops rendering. A failed submit or recording
-    // can leave a fence unsignaled and a semaphore signaled, so retrying could
-    // hang; later render calls return this error until shutdown.
+    // Records the first failure that stops rendering. A failed submit or
+    // recording can leave a fence unsignaled and a semaphore signaled, so
+    // retrying could hang; later render calls return that error until shutdown.
+    // Already-latched failures are left untouched so the message never grows.
     void latch_render_failure(const std::string& error);
+    // Latches a failed frame and returns the status unchanged.
+    EngineStatus finish_render(EngineStatus status, std::string& error);
+    // Makes the device idle before resources are destroyed or recreated.
+    // Returns false with a descriptive error when the wait fails.
+    [[nodiscard]] bool wait_idle(const char* context, std::string& error);
     [[nodiscard]] bool recreate_swapchain(std::string& error);
     // Recreates the swapchain-sized targets at the requested sample count and
     // rebuilds the pipelines that reference them. The device must be idle and
@@ -576,16 +592,36 @@ EngineStatus VulkanEngine::fail_initialize() {
 }
 
 void VulkanEngine::latch_render_failure(const std::string& error) {
+    if (render_failed_) {
+        return;
+    }
     render_failed_ = true;
     render_failure_ = error.empty() ? "a Vulkan failure stopped rendering" : error;
+}
+
+EngineStatus VulkanEngine::finish_render(EngineStatus status, std::string& error) {
+    if (status == EngineStatus::VulkanError) {
+        latch_render_failure(error);
+    }
+    return status;
+}
+
+bool VulkanEngine::wait_idle(const char* context, std::string& error) {
+    if (device_ == VK_NULL_HANDLE) {
+        return true;
+    }
+    const VkResult result = vkDeviceWaitIdle(device_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkDeviceWaitIdle", result) + " while " + context;
+        return false;
+    }
+    return true;
 }
 
 bool VulkanEngine::recreate_swapchain(std::string& error) {
     // The device must be idle before the old images, views, and command
     // buffers are released.
-    const VkResult result = vkDeviceWaitIdle(device_);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkDeviceWaitIdle", result);
+    if (!wait_idle("recreating the swapchain", error)) {
         return false;
     }
     // A sample-count change requested while the surface had no drawable area
@@ -1049,11 +1085,7 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
     }
-    const EngineStatus status = render_impl(0, nullptr, SceneRenderSettings{}, error);
-    if (status == EngineStatus::VulkanError) {
-        latch_render_failure(error);
-    }
-    return status;
+    return finish_render(render_impl(0, nullptr, SceneRenderSettings{}, error), error);
 }
 
 EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& error) {
@@ -1077,9 +1109,7 @@ EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& 
         !surface_has_drawable_area(physical_device_, surface_.handle(), window_size_)) {
         return EngineStatus::Ok;
     }
-    const VkResult result = vkDeviceWaitIdle(device_);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkDeviceWaitIdle", result) + " while recreating the scene targets";
+    if (!wait_idle("recreating the scene targets", error)) {
         latch_render_failure(error);
         return EngineStatus::VulkanError;
     }
@@ -1094,10 +1124,9 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
                                        const SceneRenderSettings& settings, std::string& error) {
     if (render_failed_) {
         // A failed frame can leave fences and semaphores in a state that would
-        // hang the next submit. Return the original failure and wait for the
-        // host to shut down and initialize again.
-        error = "cannot render after a failed frame; shut down and initialize the engine again: " +
-                render_failure_;
+        // hang the next submit. Return the original failure until the host
+        // shuts down and initializes the engine again.
+        error = render_failure_;
         return EngineStatus::VulkanError;
     }
     if (minimized_) {
@@ -1212,23 +1241,15 @@ EngineStatus VulkanEngine::render_scene_data(std::uint64_t scene_id,
                                              const asset::LoadedScene& scene,
                                              const SceneRenderSettings& settings,
                                              std::string& error) {
-    const EngineStatus status = render_impl(scene_id, &scene, settings, error);
-    if (status == EngineStatus::VulkanError) {
-        latch_render_failure(error);
-    }
-    return status;
+    return finish_render(render_impl(scene_id, &scene, settings, error), error);
 }
 
 EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
                                         std::string& error) {
     // Uploads create and, if a scene ID were ever reused, replace GPU objects;
     // make sure no in-flight frame still references them.
-    if (device_ != VK_NULL_HANDLE) {
-        const VkResult result = vkDeviceWaitIdle(device_);
-        if (result != VK_SUCCESS) {
-            error = vk_failure("vkDeviceWaitIdle", result) + " while uploading the scene";
-            return EngineStatus::VulkanError;
-        }
+    if (!wait_idle("uploading the scene", error)) {
+        return EngineStatus::VulkanError;
     }
     if (!scene_renderer_.upload_scene(scene, scene_id, error)) {
         return EngineStatus::VulkanError;
@@ -1238,12 +1259,8 @@ EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::Loa
 
 EngineStatus VulkanEngine::upload_environment(std::uint64_t scene_id,
                                               const asset::FloatImage& image, std::string& error) {
-    if (device_ != VK_NULL_HANDLE) {
-        const VkResult result = vkDeviceWaitIdle(device_);
-        if (result != VK_SUCCESS) {
-            error = vk_failure("vkDeviceWaitIdle", result) + " while uploading the environment";
-            return EngineStatus::VulkanError;
-        }
+    if (!wait_idle("uploading the environment", error)) {
+        return EngineStatus::VulkanError;
     }
     if (!environment_baker_.bake(scene_id, image, error)) {
         return EngineStatus::VulkanError;

@@ -143,9 +143,11 @@ public:
     // Renders one frame: acquires a swapchain image, clears it, and presents
     // it. FIFO presentation paces the loop. Out-of-date and suboptimal results
     // are handled by recreating the swapchain. While the window is minimized
-    // this does nothing and returns Ok. A Vulkan failure returns a descriptive
-    // VulkanError and stops rendering: every later frame returns the same
-    // failure until shutdown and initialize, so hosts restart a failed engine.
+    // this does nothing and returns Ok, unless an earlier frame failed; a
+    // latched failure is returned even while minimized. A Vulkan failure
+    // returns a descriptive VulkanError and stops rendering: every later frame
+    // returns that same failure until shutdown and initialize, so hosts
+    // restart a failed engine.
     [[nodiscard]] virtual EngineStatus render_frame(std::string& error) = 0;
 
     // Tells the engine that the window's client area changed size. A zero size

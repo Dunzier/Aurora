@@ -13,6 +13,7 @@
 #include "harness.hpp"
 #include "ibl_occlusion_scenario.hpp"
 #include "pixel_probe.hpp"
+#include "render_probes.hpp"
 #include "x11_test_utils.hpp"
 
 namespace {
@@ -181,6 +182,141 @@ AURORA_TEST(engine_changes_the_msaa_sample_count_on_an_x11_window) {
     // to four or stays at eight.
     CHECK(active == 4 || active == 8);
     CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_msaa_smooths_scene_edges_on_an_x11_window) {
+    std::string error;
+    const auto window =
+        aurora::Window::create({.title = "Aurora X11 MSAA probe test", .size = {480, 320}}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    CHECK(engine->set_msaa_samples(1, error) == aurora::EngineStatus::Ok);
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    Display* display = reinterpret_cast<Display*>(window->native_handle().connection);
+    const ::Window xwindow = static_cast<::Window>(window->native_handle().value);
+    const auto capture = [&]() -> std::optional<aurora::test::ProbeImage> {
+        aurora::test::ProbeImage image;
+        if (!capture_x11_image(display, xwindow, image)) {
+            return std::nullopt;
+        }
+        static_cast<void>(window->pump_events());
+        return image;
+    };
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<aurora::test::ProbeImage> single_sample =
+        aurora::test::wait_for_settled_image(capture);
+
+    CHECK(engine->set_msaa_samples(4, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<aurora::test::ProbeImage> multisampled =
+        aurora::test::wait_for_settled_image(capture);
+
+    CHECK(single_sample.has_value());
+    CHECK(multisampled.has_value());
+    if (single_sample.has_value() && multisampled.has_value()) {
+        const aurora::test::MsaaMeasurement probe = aurora::test::measure_msaa(
+            *single_sample, *multisampled, 0.68, 0.15, 0.92, 0.52, 0.80, 0.33, 0.95, 0.05);
+        CHECK(probe.max_edge_difference >= 16);
+        CHECK(probe.differing_pixels >= 20);
+        CHECK(probe.variation_multi < probe.variation_single);
+        CHECK(probe.interior_difference <= 8);
+        CHECK(probe.background_difference <= 8);
+    }
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_bloom_bleeds_into_its_neighbourhood_on_an_x11_window) {
+    std::string error;
+    const auto window =
+        aurora::Window::create({.title = "Aurora X11 bloom test", .size = {320, 240}}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    Display* display = reinterpret_cast<Display*>(window->native_handle().connection);
+    const ::Window xwindow = static_cast<::Window>(window->native_handle().value);
+    const auto capture = [&]() -> std::optional<aurora::test::ProbeImage> {
+        aurora::test::ProbeImage image;
+        if (!capture_x11_image(display, xwindow, image)) {
+            return std::nullopt;
+        }
+        static_cast<void>(window->pump_events());
+        return image;
+    };
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/lit-shadow.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    aurora::NodeHandle light_node;
+    CHECK(engine->create_node(scene, {}, light_node, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->set_node_light(scene, light_node,
+                                 aurora::DirectionalLight{.color = {1.0F, 1.0F, 1.0F},
+                                                          .intensity = 12.566370614F,
+                                                          .cast_shadows = false},
+                                 error) == aurora::EngineStatus::Ok);
+
+    const auto present = [&](float bloom_intensity) {
+        CHECK(engine->set_scene_bloom_intensity(scene, bloom_intensity, error) ==
+              aurora::EngineStatus::Ok);
+        for (int frame = 0; frame < kFramesPerSize; ++frame) {
+            CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+        }
+    };
+    present(0.0F);
+    const std::optional<aurora::test::ProbeImage> flat =
+        aurora::test::wait_for_settled_image(capture);
+    present(1.0F);
+    const std::optional<aurora::test::ProbeImage> bloomed =
+        aurora::test::wait_for_settled_image(capture);
+
+    CHECK(flat.has_value());
+    CHECK(bloomed.has_value());
+    if (flat.has_value() && bloomed.has_value()) {
+        const aurora::test::BloomMeasurement probe =
+            aurora::test::measure_bloom(*flat, *bloomed, 0.20, 0.02, 0.80, 0.06);
+        CHECK(probe.max_gain >= 8);
+        CHECK(probe.dark_change <= 16);
+        CHECK(probe.dark_red <= 90);
+    }
 
     engine->shutdown();
     window->close();

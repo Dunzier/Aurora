@@ -123,6 +123,12 @@ inline std::string loader_version_error(std::uint32_t loader_version) {
            api_version_string(loader_version);
 }
 
+// True when a physical device's reported API version satisfies the engine's
+// Vulkan 1.3 requirement.
+inline bool device_version_supported(std::uint32_t api_version) noexcept {
+    return api_version >= VK_API_VERSION_1_3;
+}
+
 // True for 8-bit sRGB surface formats: the attachment encodes stored values
 // itself, so a pass writes linear colour. Other formats need the transfer
 // applied in the shader.

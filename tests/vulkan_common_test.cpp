@@ -35,6 +35,13 @@ AURORA_TEST(vulkan_loader_version_error_rejects_pre_1_3_loaders) {
     CHECK_STR_EQ(aurora::detail::loader_version_error(VK_MAKE_API_VERSION(0, 1, 4, 312)), "");
 }
 
+AURORA_TEST(device_version_gate_requires_vulkan_1_3) {
+    CHECK(!aurora::detail::device_version_supported(VK_MAKE_API_VERSION(0, 1, 0, 0)));
+    CHECK(!aurora::detail::device_version_supported(VK_MAKE_API_VERSION(0, 1, 2, 275)));
+    CHECK(aurora::detail::device_version_supported(VK_MAKE_API_VERSION(0, 1, 3, 0)));
+    CHECK(aurora::detail::device_version_supported(VK_MAKE_API_VERSION(0, 1, 4, 312)));
+}
+
 AURORA_TEST(api_version_string_formats_major_minor_patch) {
     CHECK_STR_EQ(aurora::detail::api_version_string(VK_MAKE_API_VERSION(0, 1, 3, 275)), "1.3.275");
     CHECK_STR_EQ(aurora::detail::api_version_string(VK_MAKE_API_VERSION(0, 1, 4, 309)), "1.4.309");

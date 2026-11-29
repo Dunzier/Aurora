@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <thread>
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+
+#include "render_probes.hpp"
 
 // Asks an X11 window to close through WM_DELETE_WINDOW, as a window manager
 // does when the user clicks the close button.
@@ -77,6 +80,35 @@ inline int x11_channel(unsigned long pixel, unsigned long mask) {
     pixel.green = x11_channel(value, image->green_mask);
     pixel.blue = x11_channel(value, image->blue_mask);
     XDestroyImage(image);
+    return true;
+}
+
+// Captures the whole client area into the shared probe image form used by the
+// bloom and MSAA acceptance probes.
+[[nodiscard]] inline bool capture_x11_image(Display* display, ::Window window,
+                                            aurora::test::ProbeImage& image) {
+    XWindowAttributes attributes{};
+    if (XGetWindowAttributes(display, window, &attributes) == 0 || attributes.width <= 0 ||
+        attributes.height <= 0) {
+        return false;
+    }
+    XImage* source = XGetImage(display, window, 0, 0, static_cast<unsigned int>(attributes.width),
+                               static_cast<unsigned int>(attributes.height), AllPlanes, ZPixmap);
+    if (source == nullptr) {
+        return false;
+    }
+    image.width = attributes.width;
+    image.height = attributes.height;
+    image.pixels.resize(static_cast<std::size_t>(image.width) * image.height);
+    for (int y = 0; y < image.height; ++y) {
+        for (int x = 0; x < image.width; ++x) {
+            const unsigned long value = XGetPixel(source, x, y);
+            image.pixels[static_cast<std::size_t>(y) * image.width + x] = aurora::test::ProbePixel{
+                x11_channel(value, source->red_mask), x11_channel(value, source->green_mask),
+                x11_channel(value, source->blue_mask)};
+        }
+    }
+    XDestroyImage(source);
     return true;
 }
 

@@ -167,7 +167,7 @@ Every value setter validates its input: invalid values, invalid scene handles, a
 
 Calls return an `EngineStatus` and fill a `std::string& error` on failure; the string is cleared first and left empty on success. The statuses are `Ok`, `InvalidArgument`, `NotInitialized`, `AlreadyInitialized`, `UnsupportedPlatform`, `VulkanError`, `IoError`, and `AssetError`. Operational failures are not exceptions. `Window::create` and `Window::set_size` report with a `bool` and an error string instead.
 
-A Vulkan failure during a frame returns `VulkanError` with the failing call and `VkResult`, and stops rendering: later frames return the same failure until `shutdown` and `initialize`. Aurora does not recover a lost device or surface, so a host that wants to continue restarts the engine. See [Status](status.md#failure-behaviour) for the boundary.
+A Vulkan failure during a frame returns `VulkanError` with the failing call and `VkResult`, and stops rendering: later frames return that same failure until `shutdown` and `initialize`, even while the window is minimized. Aurora does not recover a lost device or surface, so a host that wants to continue restarts the engine. See [Status](status.md#failure-behaviour) and [ADR-0014](../adr/0014-fail-well-without-device-lost-recovery.md) for the boundary.
 
 ## Handles and lifetimes
 
@@ -177,7 +177,7 @@ Scene, node, mesh, and Environment handles are opaque 64-bit values; default-con
 
 `render_scene` is the full path: it draws the Scene's Environment, geometry, shadows, bloom, and tone mapping into the window. `render_frame` is the clear-only path that writes the swapchain directly; it is useful as a lifecycle check but does not draw a Scene.
 
-While the window is minimized, both calls do nothing and return `Ok`. Forward resizes from the window callback with `Engine::resize`; a zero size pauses rendering until a non-zero size arrives.
+While the window is minimized, both calls do nothing and return `Ok`, unless a frame has already failed; then the latched failure is returned. Forward resizes from the window callback with `Engine::resize`; a zero size pauses rendering until a non-zero size arrives.
 
 ## Where next
 

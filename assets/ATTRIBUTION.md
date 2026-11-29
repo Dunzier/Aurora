@@ -2,7 +2,9 @@
 
 Every committed asset keeps its upstream licence file next to it. Assets are
 data consumed at runtime; none of them is code linked into Aurora, so they do
-not affect [ADR-0001](../docs/adr/0001-no-third-party-dependencies.md).
+not affect [ADR-0001](../docs/adr/0001-no-third-party-dependencies.md). They
+ship in the source tree of every release, including v1.0.0, and keep their
+licences.
 
 ## Khronos glTF Sample Assets
 

@@ -1,6 +1,6 @@
 # Aurora Roadmap
 
-> From an empty repository to a public v1.0. Architecture decisions live in [`docs/adr/`](./adr); project vocabulary lives in [`GLOSSARY.md`](../GLOSSARY.md).
+> From an empty repository to a public v1.0. The M1–M5 milestones are complete, and v1.0.0 is tagged. Architecture decisions live in [`docs/adr/`](./adr); project vocabulary lives in [`GLOSSARY.md`](../GLOSSARY.md).
 
 ## Product
 
@@ -18,7 +18,7 @@
 | M2 | Scene + assets | glTF scenes displayed | Viewer loads a glTF 2.0 scene with PNG/JPEG textures and displays it with base color |
 | M3 | Lighting | PBR + CSM + frame graph | Lit, shadowed scene renders at 1080p; the frame graph orders passes and inserts barriers; GPU time is reported |
 | M4 | IBL + tone mapping | Public-demo bar | glTF scene with PBR, IBL, CSM, and tone mapping at 1080p/60 on GTX 1060-class hardware |
-| M5 | Launch + v1.0 | Public repo, then v1.0 | Repo goes public with the demo; bloom, AA, documentation, and robustness close v1.0 |
+| M5 | Launch + v1.0 | Public repo and v1.0.0 | Repository public; bloom, AA, auto-orbit, the handbook, robustness, and the frozen API close v1.0 and its changelog and release |
 
 ## Public-demo bar
 
@@ -30,7 +30,7 @@ The repository becomes public when a single showcase scene renders with:
 - HDR tone mapping,
 - 1920×1080 at 60 fps on GTX 1060-class hardware.
 
-Bloom and anti-aliasing ship in v1.0 but are not launch blockers.
+Bloom and anti-aliasing shipped in v1.0; they were not launch blockers.
 
 ## Revisit triggers
 

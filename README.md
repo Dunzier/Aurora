@@ -42,6 +42,7 @@ Run the Viewer from the repository root so the bundled Showcase and Environment 
 ## Documentation
 
 - [Handbook](docs/guide/getting-started.md): getting started, the public API, architecture, asset support, and status
+- [Changelog](CHANGELOG.md): released changes, starting at v1.0.0
 - [Roadmap](docs/roadmap.md) and [milestone briefs](docs/milestones/)
 - [Architecture decision records](docs/adr/)
 - [Glossary](GLOSSARY.md) of the project's vocabulary
@@ -142,11 +143,11 @@ Pass `--environment <path>` to light a scene with another Radiance `.hdr` Enviro
 
 Pass `--msaa N`, with N one of 1, 2, 4, or 8, to choose the scene path's sample count; the default is 4 and the engine clamps the request to what the device supports. `--msaa 1` disables multisampling and renders exactly as the pre-MSAA path did.
 
-With no scene path the bundled Showcase orbits by default: one revolution per minute about +Y through the point its authored camera looks at, preserving the authored elevation and distance. A supplied scene stays static unless `--orbit` is given; `--no-orbit` disables the motion. The two flags are mutually exclusive.
+With no scene path the bundled Showcase orbits by default: one revolution per minute about +Y through the point its authored camera looks at, preserving the authored elevation and distance. A supplied scene stays static unless `--orbit` is given; `--no-orbit` disables the motion. The two flags are mutually exclusive ([ADR-0013](docs/adr/0013-viewer-auto-orbit.md)).
 
 A user-supplied scene or Environment gets neutral Scene settings — exposure 1, Environment intensity 1, rotation 0. Only the bundled Showcase paired with the bundled Environment uses the tuned values.
 
-On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.2.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, scene, and Environment, and renders the scene continuously with FIFO (vsync) presentation. It logs the engine's GPU timing snapshot — total frame and per-pass milliseconds averaged over the last 60 frames — every five seconds. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
+On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 1.0.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, scene, and Environment, and renders the scene continuously with FIFO (vsync) presentation. It logs the engine's GPU timing snapshot — total frame and per-pass milliseconds averaged over the last 60 frames — every five seconds. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
 
 On Linux/X11 (including WSLg) the Viewer does the same through the Vulkan driver behind the display, including lavapipe on WSL. It needs a reachable X display; without one the Viewer reports that the display could not be opened and exits non-zero.
 
@@ -181,7 +182,7 @@ On Linux, substitute `linux-gcc-debug`; the WSL wrapper sets the display and lay
 
 ## Performance
 
-The public-demo bar is 1920×1080 at 60 fps on GTX 1060-class hardware. On 2026-11-29 the bundled Showcase, rendered by the `windows-msvc-release` preset on an NVIDIA GeForce GTX 1060 3GB with driver 582.78 (Vulkan 1.4.312), averaged **1.50 ms** of GPU time over the last 60 frames at a 1920×1080 client area: `shadow` 0.36 ms, `skybox` 0.12 ms, `opaque` 0.88 ms, and `tonemap` 0.14 ms. A repeated run reported 1.59–1.62 ms total. That M4 run predates the default 4x MSAA and bloom, so a run at HEAD also records the `resolve` and `bloom` passes. Both the recorded and repeated runs sit far below the 16.6 ms frame budget. The [M4 milestone brief](docs/milestones/M4-ibl-tone-mapping.md) records the full measurement, and the Viewer logs the same `gpu_timing()` snapshot every five seconds.
+The public-demo bar is 1920×1080 at 60 fps on GTX 1060-class hardware. On 2026-11-29 the bundled Showcase, rendered by the `windows-msvc-release` preset on an NVIDIA GeForce GTX 1060 3GB with driver 582.78 (Vulkan 1.4.312), averaged **1.69 ms** of GPU time over the last 60 frames at a 1920×1080 client area with its tuned Bloom intensity and the default 4x MSAA: `shadow` 0.31 ms, `skybox` 0.17 ms, `opaque` 0.82 ms, `resolve` 0.10 ms, `bloom` 0.20 ms, and `tonemap` 0.08 ms. A repeated run measured 1.68–1.82 ms total; both sit far below the 16.6 ms frame budget. The [M5 milestone brief](docs/milestones/M5-launch-and-v1.md#performance-record) records the v1.0 measurement, and the earlier M4 run without MSAA or Bloom recorded 1.50 ms (repeated 1.59–1.62 ms) in the [M4 brief](docs/milestones/M4-ibl-tone-mapping.md). The Viewer logs the same `gpu_timing()` snapshot every five seconds.
 
 ## Failure behaviour
 

@@ -11,6 +11,10 @@ The real-time rendering engine this repository builds, shipped as a C++ library.
 The moment the Aurora repository becomes public. Launch precedes the v1.0 release.
 _Avoid_: Release, publication
 
+**Release**:
+The tagged source distribution published on GitHub, starting at `v1.0.0`. Aurora ships no prebuilt binaries.
+_Avoid_: Build, binary
+
 **Scene**:
 The retained hierarchy of nodes owned by Aurora and rendered by it. Users build and mutate scenes through the public API.
 _Avoid_: World, level

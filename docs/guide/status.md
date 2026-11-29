@@ -11,7 +11,7 @@ Aurora is a real-time rendering library for Windows and Linux/X11. This page sta
 | Linux/X11 | other real GPUs | Best-effort; reports welcome |
 | Windows and Linux | integrated GPUs | Best-effort |
 
-The Windows host is the performance machine: the 1920x1080 target is measured there, not under lavapipe. The [README performance section](../../README.md#performance) records the measured frame times.
+The Windows host is the performance machine: the 1920x1080 target is measured there, not under lavapipe. The [README performance section](../../README.md#performance) records the measured frame times, and the [M5 brief](../milestones/M5-launch-and-v1.md#performance-record) records the v1.0 acceptance run.
 
 CI is GPU-less and display-less. It builds debug and release on Windows and Linux, runs the headless suite, checks formatting, and runs the pinned Khronos glTF Validator over every committed asset. The real-window tests and the smoke run are local opt-ins; debug builds enable the Khronos validation layer when it is available, and the shipped paths run validation-clean.
 

@@ -182,6 +182,22 @@ EngineStatus Engine::set_scene_exposure(SceneHandle scene, float exposure, std::
     return EngineStatus::Ok;
 }
 
+EngineStatus Engine::set_scene_bloom_intensity(SceneHandle scene, float intensity,
+                                               std::string& error) {
+    error.clear();
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!std::isfinite(intensity) || intensity < 0.0f) {
+        error = "bloom intensity must be finite and non-negative";
+        return EngineStatus::InvalidArgument;
+    }
+    data->bloom_intensity = intensity;
+    return EngineStatus::Ok;
+}
+
 EngineStatus Engine::load_environment(SceneHandle scene, std::string_view path,
                                       EnvironmentHandle& environment, std::string& error) {
     error.clear();
@@ -497,8 +513,13 @@ EngineStatus Engine::render_scene(SceneHandle scene, std::string& error) {
         error = "invalid scene handle";
         return EngineStatus::InvalidArgument;
     }
-    return render_scene_data(scene.value_, data->data, data->exposure, data->environment_intensity,
-                             data->environment_rotation, error);
+    const detail::SceneRenderSettings settings{
+        .exposure = data->exposure,
+        .environment_intensity = data->environment_intensity,
+        .environment_rotation = data->environment_rotation,
+        .bloom_intensity = data->bloom_intensity,
+    };
+    return render_scene_data(scene.value_, data->data, settings, error);
 }
 
 bool Engine::is_initialized() const noexcept {
@@ -519,8 +540,8 @@ void Engine::release_environment(std::uint64_t) noexcept {}
 
 void Engine::release_scene(std::uint64_t) noexcept {}
 
-EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&, float, float,
-                                       float, std::string& error) {
+EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&,
+                                       const detail::SceneRenderSettings&, std::string& error) {
     error = "this engine backend cannot render scenes";
     return EngineStatus::UnsupportedPlatform;
 }

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "asset/loader.hpp"
+#include "bloom.hpp"
 #include "frame_graph.hpp"
 #include "ibl.hpp"
 #include "skybox.hpp"
@@ -341,9 +342,8 @@ private:
     void release_environment(std::uint64_t scene_id) noexcept override;
     void release_scene(std::uint64_t scene_id) noexcept override;
     [[nodiscard]] EngineStatus render_scene_data(std::uint64_t scene_id,
-                                                 const asset::LoadedScene& scene, float exposure,
-                                                 float environment_intensity,
-                                                 float environment_rotation,
+                                                 const asset::LoadedScene& scene,
+                                                 const SceneRenderSettings& settings,
                                                  std::string& error) override;
     void shutdown_impl() noexcept override;
 
@@ -359,11 +359,10 @@ private:
     // (the frame pauses), or VulkanError when recreation failed.
     [[nodiscard]] std::optional<EngineStatus> ensure_swapchain_for_frame(std::string& error);
     [[nodiscard]] EngineStatus render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
-                                           float exposure, float environment_intensity,
-                                           float environment_rotation, std::string& error);
+                                           const SceneRenderSettings& settings, std::string& error);
     [[nodiscard]] bool record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
-                                            const asset::LoadedScene* scene, float exposure,
-                                            float environment_intensity, float environment_rotation,
+                                            const asset::LoadedScene* scene,
+                                            const SceneRenderSettings& settings,
                                             std::string& error);
     [[nodiscard]] bool resolve_scene_color(VkCommandBuffer command_buffer, VkExtent2D extent,
                                            std::string& error);
@@ -388,6 +387,9 @@ private:
     std::array<VkCommandBuffer, kFramesInFlight> command_buffers_{};
     std::uint32_t current_frame_ = 0;
     std::uint32_t requested_msaa_samples_ = 4;
+    // The bloom chain is recreated with the swapchain-sized targets; until a
+    // frame writes it, its images carry the undefined layout.
+    bool bloom_written_ = false;
     Swapchain swapchain_;
     WindowSize window_size_{};
     std::optional<WindowSize> pending_resize_;
@@ -397,6 +399,7 @@ private:
     SceneRenderer scene_renderer_;
     EnvironmentBaker environment_baker_;
     SkyboxRenderer skybox_renderer_;
+    BloomRenderer bloom_renderer_;
     ToneMapper tone_mapper_;
     GpuTimingRecorder gpu_timing_;
 };
@@ -530,7 +533,12 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
                                 graph_resources_.samples(), shadow_map, error)) {
         return fail_initialize();
     }
-    if (!tone_mapper_.create(device_, swapchain_.format(), graph_resources_.hdr().view, error)) {
+    if (!bloom_renderer_.create(physical_device_, device_, swapchain_.extent(),
+                                graph_resources_.hdr().view, error)) {
+        return fail_initialize();
+    }
+    if (!tone_mapper_.create(device_, swapchain_.format(), graph_resources_.hdr().view,
+                             bloom_renderer_.bloom_view(), error)) {
         return fail_initialize();
     }
     if (!environment_baker_.create(physical_device_, device_, queue_, queue_family_, error)) {
@@ -547,6 +555,7 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     device_info_.vendor_id = candidate.properties.vendorID;
     device_info_.device_id = candidate.properties.deviceID;
     minimized_ = false;
+    bloom_written_ = false;
     initialized_ = true;
     return EngineStatus::Ok;
 }
@@ -579,7 +588,13 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
     if (!graph_resources_.recreate_swapchain(device_, swapchain_.extent(), error)) {
         return false;
     }
-    return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view, error);
+    if (!bloom_renderer_.recreate_swapchain(physical_device_, device_, swapchain_.extent(),
+                                            graph_resources_.hdr().view, error)) {
+        return false;
+    }
+    bloom_written_ = false;
+    return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view,
+                                           bloom_renderer_.bloom_view(), error);
 }
 
 bool VulkanEngine::recreate_msaa_targets(VkExtent2D extent, std::string& error) {
@@ -592,7 +607,14 @@ bool VulkanEngine::recreate_msaa_targets(VkExtent2D extent, std::string& error) 
     if (!skybox_renderer_.recreate_pipeline(graph_resources_.samples(), error)) {
         return false;
     }
-    return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view, error);
+    // The chain's first descriptor points at the recreated HDR view.
+    if (!bloom_renderer_.recreate_swapchain(physical_device_, device_, extent,
+                                            graph_resources_.hdr().view, error)) {
+        return false;
+    }
+    bloom_written_ = false;
+    return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view,
+                                           bloom_renderer_.bloom_view(), error);
 }
 
 std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string& error) {
@@ -606,9 +628,8 @@ std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string
 }
 
 bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
-                                        const asset::LoadedScene* scene, float exposure,
-                                        float environment_intensity, float environment_rotation,
-                                        std::string& error) {
+                                        const asset::LoadedScene* scene,
+                                        const SceneRenderSettings& settings, std::string& error) {
     constexpr float kClearRed = 0.05F;
     constexpr float kClearGreen = 0.07F;
     constexpr float kClearBlue = 0.13F;
@@ -640,11 +661,12 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     constexpr VkAccessFlags2 kSampledAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     constexpr std::uint32_t kSwapchainImage = 0;
     // Declared image order: swapchain, HDR, the multisampled scene colour
-    // (only while multisampling), depth, and the optional shadow map.
+    // (only while multisampling), bloom, depth, and the optional shadow map.
     const bool multisampled = graph_resources_.multisampled();
     std::uint32_t next_image = 1;
     const std::uint32_t kHdrImage = next_image++;
     const std::uint32_t kSceneColorImage = multisampled ? next_image++ : kHdrImage;
+    const std::uint32_t kBloomImage = next_image++;
     const std::uint32_t kDepthImage = next_image++;
     const std::uint32_t kShadowImage = next_image++;
 
@@ -670,8 +692,8 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     if (draws_scene) {
         IblLighting lighting;
         lighting.maps = environment_maps;
-        lighting.intensity = environment_intensity;
-        lighting.rotation = environment_rotation;
+        lighting.intensity = settings.environment_intensity;
+        lighting.rotation = settings.environment_rotation;
         if (!scene_renderer_.prepare_frame(scene_id, *scene, current_frame_, extent, lighting,
                                            error)) {
             return false;
@@ -715,6 +737,26 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
             }
             image_descs.push_back(scene_color_desc);
         }
+
+        GraphImage bloom_image;
+        bloom_image.image = bloom_renderer_.bloom_image();
+        bloom_image.view = bloom_renderer_.bloom_view();
+        bloom_image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        bloom_image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        images.push_back(bloom_image);
+        ImageDesc bloom_desc;
+        bloom_desc.name = "bloom";
+        bloom_desc.format = graph_resources_.hdr_format();
+        bloom_desc.extent = bloom_renderer_.bloom_extent();
+        bloom_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        bloom_desc.initial_layout =
+            bloom_written_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+        if (bloom_written_) {
+            // The previous frame's tone-mapping pass sampled the chain last.
+            bloom_desc.initial_stage = kFragmentStage;
+            bloom_desc.initial_access = kSampledAccess;
+        }
+        image_descs.push_back(bloom_desc);
 
         images.push_back(graph_resources_.depth());
         ImageDesc depth_desc;
@@ -816,6 +858,8 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         GraphPass skybox_pass;
         skybox_pass.color = hdr_attachment;
         skybox_pass.depth = skybox_depth;
+        const float environment_intensity = settings.environment_intensity;
+        const float environment_rotation = settings.environment_rotation;
         skybox_pass.record = [this, environment_view, skybox_camera, environment_intensity,
                               environment_rotation,
                               extent](VkCommandBuffer command_buffer, std::string& record_error) {
@@ -882,17 +926,37 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     }
 
     if (draws_scene) {
+        // The bloom chain thresholds and filters the resolved image; tone
+        // mapping adds the half-resolution result scaled by the Scene setting.
+        PassDesc bloom_desc;
+        bloom_desc.name = "bloom";
+        bloom_desc.reads.push_back(
+            {kHdrImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kFragmentStage, kSampledAccess});
+        bloom_desc.writes.push_back(
+            {kBloomImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        GraphPass bloom_pass;
+        bloom_pass.record = [this, extent](VkCommandBuffer command_buffer,
+                                           std::string& record_error) {
+            return bloom_renderer_.render(command_buffer, extent, record_error);
+        };
+        pass_descs.push_back(std::move(bloom_desc));
+        graph_passes.push_back(std::move(bloom_pass));
+
         PassDesc tonemap_desc;
         tonemap_desc.name = "tonemap";
         tonemap_desc.reads.push_back(
             {kHdrImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kFragmentStage, kSampledAccess});
+        tonemap_desc.reads.push_back({kBloomImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                      kFragmentStage, kSampledAccess});
         tonemap_desc.writes.push_back(
             {kSwapchainImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
         GraphPass tonemap_pass;
         tonemap_pass.color = swapchain_attachment;
-        tonemap_pass.record = [this, exposure, extent](VkCommandBuffer command_buffer,
-                                                       std::string& record_error) {
-            return tone_mapper_.render(command_buffer, exposure, extent, record_error);
+        tonemap_pass.record = [this, exposure = settings.exposure,
+                               bloom_intensity = settings.bloom_intensity,
+                               extent](VkCommandBuffer command_buffer, std::string& record_error) {
+            return tone_mapper_.render(command_buffer, exposure, bloom_intensity, extent,
+                                       record_error);
         };
         pass_descs.push_back(std::move(tonemap_desc));
         graph_passes.push_back(std::move(tonemap_pass));
@@ -914,6 +978,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         if (multisampled) {
             graph_resources_.record_scene_color_use(images[kSceneColorImage].layout);
         }
+        bloom_written_ = true;
         graph_resources_.record_depth_use(images[kDepthImage].layout);
         if (shadows) {
             graph_resources_.record_shadow_use(images[kShadowImage].layout);
@@ -969,7 +1034,7 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
     }
-    return render_impl(0, nullptr, 1.0F, 1.0F, 0.0F, error);
+    return render_impl(0, nullptr, SceneRenderSettings{}, error);
 }
 
 EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& error) {
@@ -1005,8 +1070,7 @@ EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& 
 }
 
 EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
-                                       float exposure, float environment_intensity,
-                                       float environment_rotation, std::string& error) {
+                                       const SceneRenderSettings& settings, std::string& error) {
     if (minimized_) {
         return EngineStatus::Ok;
     }
@@ -1063,8 +1127,7 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
         return EngineStatus::VulkanError;
     }
 
-    if (!record_frame_command(image_index, scene_id, scene, exposure, environment_intensity,
-                              environment_rotation, error)) {
+    if (!record_frame_command(image_index, scene_id, scene, settings, error)) {
         return EngineStatus::VulkanError;
     }
     const VkCommandBuffer command_buffer = command_buffers_[current_frame_];
@@ -1117,11 +1180,10 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
 }
 
 EngineStatus VulkanEngine::render_scene_data(std::uint64_t scene_id,
-                                             const asset::LoadedScene& scene, float exposure,
-                                             float environment_intensity,
-                                             float environment_rotation, std::string& error) {
-    return render_impl(scene_id, &scene, exposure, environment_intensity, environment_rotation,
-                       error);
+                                             const asset::LoadedScene& scene,
+                                             const SceneRenderSettings& settings,
+                                             std::string& error) {
+    return render_impl(scene_id, &scene, settings, error);
 }
 
 EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
@@ -1193,6 +1255,7 @@ void VulkanEngine::shutdown_impl() noexcept {
     scene_renderer_.destroy(device_);
     environment_baker_.destroy(device_);
     skybox_renderer_.destroy(device_);
+    bloom_renderer_.destroy(device_);
     tone_mapper_.destroy(device_);
     graph_resources_.destroy(device_);
     if (device_ != VK_NULL_HANDLE) {
@@ -1224,6 +1287,7 @@ void VulkanEngine::shutdown_impl() noexcept {
     current_frame_ = 0;
     pending_resize_.reset();
     minimized_ = false;
+    bloom_written_ = false;
     window_size_ = {};
     surface_.destroy(instance_);
     if (instance_ != VK_NULL_HANDLE) {

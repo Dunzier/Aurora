@@ -37,9 +37,11 @@ struct RunTrace {
     int exposure_calls = 0;
     int environment_intensity_calls = 0;
     int environment_rotation_calls = 0;
+    int bloom_calls = 0;
     float exposure = 0.0f;
     float environment_intensity = 0.0f;
     float environment_rotation = 0.0f;
+    float bloom_intensity = 0.0f;
     std::uint32_t msaa_samples = 0;
     int scene_render_calls = 0;
     int resize_calls = 0;
@@ -56,12 +58,14 @@ struct RunTrace {
     aurora::EngineStatus scene_render_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus resize_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus msaa_status = aurora::EngineStatus::Ok;
+    aurora::EngineStatus bloom_status = aurora::EngineStatus::Ok;
     std::string initialize_error = "initialize refused";
     std::string load_error = "scene asset is invalid";
     std::string environment_load_error = "environment asset is invalid";
     std::string scene_render_error = "device lost";
     std::string resize_error = "resize refused";
     std::string msaa_error = "sample count refused";
+    std::string bloom_error = "bloom setting refused";
     aurora::DeviceInfo device{.name = "Aurora Test Device",
                               .type = aurora::DeviceType::DiscreteGpu};
     aurora::GpuTiming gpu_timing;
@@ -218,6 +222,17 @@ public:
         return aurora::EngineStatus::Ok;
     }
 
+    aurora::EngineStatus set_scene_bloom_intensity(aurora::SceneHandle, float intensity,
+                                                   std::string& error) override {
+        ++trace_->bloom_calls;
+        trace_->bloom_intensity = intensity;
+        trace_->events.push_back("engine.set_scene_bloom_intensity");
+        if (trace_->bloom_status != aurora::EngineStatus::Ok) {
+            error = trace_->bloom_error;
+        }
+        return trace_->bloom_status;
+    }
+
     aurora::EngineStatus load_environment(aurora::SceneHandle, std::string_view path,
                                           aurora::EnvironmentHandle& environment,
                                           std::string& error) override {
@@ -295,7 +310,8 @@ std::vector<std::string> scene_setup_events() {
             "engine.load_scene",
             "engine.set_scene_exposure",
             "engine.set_scene_environment_intensity",
-            "engine.set_scene_environment_rotation"};
+            "engine.set_scene_environment_rotation",
+            "engine.set_scene_bloom_intensity"};
 }
 
 // The setup calls, an optional middle, then the steady-state loop and
@@ -459,6 +475,8 @@ AURORA_TEST(viewer_settings_are_tuned_only_for_the_bundled_showcase_and_environm
                1e-6);
     CHECK_NEAR(tuned.environment_rotation, aurora::viewer::kShowcaseSettings.environment_rotation,
                1e-6);
+    CHECK_NEAR(tuned.bloom_intensity, aurora::viewer::kShowcaseSettings.bloom_intensity, 1e-6);
+    CHECK(tuned.bloom_intensity > 0.0f);
 
     const char* scene_argv[] = {"aurora-viewer", "my-scene.glb"};
     const aurora::viewer::SceneSettings scene =
@@ -466,6 +484,7 @@ AURORA_TEST(viewer_settings_are_tuned_only_for_the_bundled_showcase_and_environm
     CHECK_EQ(scene.exposure, 1.0f);
     CHECK_EQ(scene.environment_intensity, 1.0f);
     CHECK_EQ(scene.environment_rotation, 0.0f);
+    CHECK_EQ(scene.bloom_intensity, 0.0f);
 
     const char* environment_argv[] = {"aurora-viewer", "--environment", kEnvironmentPath};
     const aurora::viewer::SceneSettings environment =
@@ -473,6 +492,7 @@ AURORA_TEST(viewer_settings_are_tuned_only_for_the_bundled_showcase_and_environm
     CHECK_EQ(environment.exposure, 1.0f);
     CHECK_EQ(environment.environment_intensity, 1.0f);
     CHECK_EQ(environment.environment_rotation, 0.0f);
+    CHECK_EQ(environment.bloom_intensity, 0.0f);
 
     const char* none_argv[] = {"aurora-viewer", "--environment", "none"};
     const aurora::viewer::SceneSettings none =
@@ -480,6 +500,7 @@ AURORA_TEST(viewer_settings_are_tuned_only_for_the_bundled_showcase_and_environm
     CHECK_EQ(none.exposure, 1.0f);
     CHECK_EQ(none.environment_intensity, 1.0f);
     CHECK_EQ(none.environment_rotation, 0.0f);
+    CHECK_EQ(none.bloom_intensity, 0.0f);
 }
 
 AURORA_TEST(viewer_returns_zero_after_normal_close) {
@@ -537,11 +558,13 @@ AURORA_TEST(viewer_applies_tuned_settings_and_loads_the_bundled_environment) {
     CHECK_EQ(trace.exposure_calls, 1);
     CHECK_EQ(trace.environment_intensity_calls, 1);
     CHECK_EQ(trace.environment_rotation_calls, 1);
+    CHECK_EQ(trace.bloom_calls, 1);
     CHECK_NEAR(trace.exposure, aurora::viewer::kShowcaseSettings.exposure, 1e-6);
     CHECK_NEAR(trace.environment_intensity, aurora::viewer::kShowcaseSettings.environment_intensity,
                1e-6);
     CHECK_NEAR(trace.environment_rotation, aurora::viewer::kShowcaseSettings.environment_rotation,
                1e-6);
+    CHECK_NEAR(trace.bloom_intensity, aurora::viewer::kShowcaseSettings.bloom_intensity, 1e-6);
     CHECK(output.str().find(std::string("environment: ") +
                             std::string(aurora::viewer::kShowcaseEnvironmentPath)) !=
           std::string::npos);
@@ -626,6 +649,32 @@ AURORA_TEST(viewer_applies_neutral_settings_to_user_content) {
     CHECK_EQ(trace.exposure, 1.0f);
     CHECK_EQ(trace.environment_intensity, 1.0f);
     CHECK_EQ(trace.environment_rotation, 0.0f);
+    CHECK_EQ(trace.bloom_intensity, 0.0f);
+}
+
+AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_the_bloom_setting_fails) {
+    RunTrace trace;
+    trace.bloom_status = aurora::EngineStatus::InvalidArgument;
+    trace.bloom_error = "bloom intensity must be finite and non-negative";
+    trace.pump_results = {true};
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code =
+        run_viewer(make_window_factory(trace), make_engine_factory(trace), logger);
+
+    CHECK_EQ(exit_code, 1);
+    CHECK(output.str().find("bloom intensity must be finite and non-negative") !=
+          std::string::npos);
+    CHECK_EQ(trace.bloom_calls, 1);
+    CHECK_EQ(trace.environment_load_calls, 0);
+    CHECK_EQ(trace.scene_render_calls, 0);
+    CHECK_EQ(trace.shutdown_calls, 1);
+    CHECK_EQ(trace.close_calls, 1);
+    std::vector<std::string> expected = scene_setup_events();
+    expected.insert(expected.end(), {"engine.shutdown", "window.close"});
+    CHECK(trace.events == expected);
 }
 
 AURORA_TEST(viewer_renders_without_an_environment_when_none_is_requested) {

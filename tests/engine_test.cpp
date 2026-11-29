@@ -114,6 +114,65 @@ AURORA_TEST(msaa_samples_are_validated_and_set_before_initialize) {
     engine->shutdown();
 }
 
+AURORA_TEST(bloom_intensity_is_validated_and_set_before_initialize) {
+    std::string error;
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        return;
+    }
+
+    aurora::SceneHandle scene;
+    CHECK(engine->create_scene(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+
+    // Bloom is Scene state, so it is legal before initialize. Zero is the
+    // default and leaves the tone-mapped image unchanged.
+    error = "stale";
+    CHECK(engine->set_scene_bloom_intensity(scene, 0.0F, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(engine->set_scene_bloom_intensity(scene, 1.5F, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+
+    const float invalid_values[] = {-1.0F, std::numeric_limits<float>::infinity(),
+                                    -std::numeric_limits<float>::infinity(),
+                                    std::numeric_limits<float>::quiet_NaN()};
+    for (const float invalid : invalid_values) {
+        error = "stale";
+        CHECK(engine->set_scene_bloom_intensity(scene, invalid, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+    }
+
+    // Invalid, stale, and foreign scene handles are rejected.
+    error.clear();
+    CHECK(engine->set_scene_bloom_intensity(aurora::SceneHandle{}, 1.0F, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    const auto other_engine = aurora::Engine::create(error);
+    CHECK(other_engine != nullptr);
+    if (other_engine != nullptr) {
+        aurora::SceneHandle foreign;
+        CHECK(other_engine->create_scene(foreign, error) == aurora::EngineStatus::Ok);
+        error.clear();
+        CHECK(engine->set_scene_bloom_intensity(foreign, 1.0F, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+    }
+
+    CHECK(engine->destroy_scene(scene, error) == aurora::EngineStatus::Ok);
+    error.clear();
+    CHECK(engine->set_scene_bloom_intensity(scene, 1.0F, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    engine->shutdown();
+    if (other_engine != nullptr) {
+        other_engine->shutdown();
+    }
+}
+
 AURORA_TEST(engine_shutdown_is_idempotent) {
     std::string error;
     const auto engine = aurora::Engine::create(error);

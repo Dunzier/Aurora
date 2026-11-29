@@ -13,17 +13,25 @@ namespace {
 
 constexpr std::uint32_t kSrgbTransferConstant = 0;
 
+struct ToneMapPushConstants {
+    float exposure;
+    float bloom_intensity;
+};
+static_assert(sizeof(ToneMapPushConstants) == 2 * sizeof(float),
+              "the tone-mapping push constants must match the shader block");
+
 }  // namespace
 
 bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_view,
-                        std::string& error) {
+                        VkImageView bloom_view, std::string& error) {
     destroy(device);
     if (device == VK_NULL_HANDLE) {
         error = "the tone mapper requires a device";
         return false;
     }
-    if (color_format == VK_FORMAT_UNDEFINED || hdr_view == VK_NULL_HANDLE) {
-        error = "cannot create the tone mapper without a color format and HDR view";
+    if (color_format == VK_FORMAT_UNDEFINED || hdr_view == VK_NULL_HANDLE ||
+        bloom_view == VK_NULL_HANDLE) {
+        error = "cannot create the tone mapper without a color format, HDR view, and bloom view";
         return false;
     }
     device_ = device;
@@ -45,15 +53,17 @@ bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_
         return false;
     }
 
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    for (std::uint32_t index = 0; index < 2; ++index) {
+        bindings[index].binding = index;
+        bindings[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[index].descriptorCount = 1;
+        bindings[index].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
     VkDescriptorSetLayoutCreateInfo set_layout_info{};
     set_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    set_layout_info.bindingCount = 1;
-    set_layout_info.pBindings = &binding;
+    set_layout_info.bindingCount = 2;
+    set_layout_info.pBindings = bindings;
     result = vkCreateDescriptorSetLayout(device_, &set_layout_info, nullptr, &set_layout_);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkCreateDescriptorSetLayout", result);
@@ -63,7 +73,7 @@ bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_
 
     VkDescriptorPoolSize pool_size{};
     pool_size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    pool_size.descriptorCount = 1;
+    pool_size.descriptorCount = 2;
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.maxSets = 1;
@@ -87,7 +97,7 @@ bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_
         destroy(device);
         return false;
     }
-    if (!write_descriptor(hdr_view, error)) {
+    if (!write_descriptor(hdr_view, bloom_view, error)) {
         destroy(device);
         return false;
     }
@@ -95,7 +105,7 @@ bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_
     VkPushConstantRange push_range{};
     push_range.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     push_range.offset = 0;
-    push_range.size = sizeof(float);
+    push_range.size = sizeof(ToneMapPushConstants);
     VkPipelineLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layout_info.setLayoutCount = 1;
@@ -117,12 +127,12 @@ bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_
 }
 
 bool ToneMapper::recreate_swapchain(VkFormat color_format, VkImageView hdr_view,
-                                    std::string& error) {
+                                    VkImageView bloom_view, std::string& error) {
     if (device_ == VK_NULL_HANDLE || descriptor_set_ == VK_NULL_HANDLE) {
         error = "the tone mapper is not initialized";
         return false;
     }
-    if (!write_descriptor(hdr_view, error)) {
+    if (!write_descriptor(hdr_view, bloom_view, error)) {
         return false;
     }
     if (pipeline_ == VK_NULL_HANDLE || color_format != color_format_) {
@@ -135,8 +145,8 @@ bool ToneMapper::recreate_swapchain(VkFormat color_format, VkImageView hdr_view,
     return true;
 }
 
-bool ToneMapper::render(VkCommandBuffer command_buffer, float exposure, VkExtent2D extent,
-                        std::string& error) const {
+bool ToneMapper::render(VkCommandBuffer command_buffer, float exposure, float bloom_intensity,
+                        VkExtent2D extent, std::string& error) const {
     if (command_buffer == VK_NULL_HANDLE || pipeline_ == VK_NULL_HANDLE ||
         pipeline_layout_ == VK_NULL_HANDLE || descriptor_set_ == VK_NULL_HANDLE) {
         error = "the tone mapper is not initialized";
@@ -161,8 +171,9 @@ bool ToneMapper::render(VkCommandBuffer command_buffer, float exposure, VkExtent
     vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
     vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                             &descriptor_set_, 0, nullptr);
+    const ToneMapPushConstants constants{exposure, bloom_intensity};
     vkCmdPushConstants(command_buffer, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                       sizeof(exposure), &exposure);
+                       sizeof(constants), &constants);
     vkCmdDraw(command_buffer, 3, 1, 0, 0);
     return true;
 }
@@ -193,28 +204,35 @@ void ToneMapper::destroy(VkDevice device) noexcept {
     device_ = VK_NULL_HANDLE;
 }
 
-bool ToneMapper::write_descriptor(VkImageView hdr_view, std::string& error) {
+bool ToneMapper::write_descriptor(VkImageView hdr_view, VkImageView bloom_view,
+                                  std::string& error) {
     if (descriptor_set_ == VK_NULL_HANDLE || sampler_ == VK_NULL_HANDLE) {
         error = "the tone mapper is not initialized";
         return false;
     }
-    if (hdr_view == VK_NULL_HANDLE) {
-        error = "the tone mapper requires an HDR view";
+    if (hdr_view == VK_NULL_HANDLE || bloom_view == VK_NULL_HANDLE) {
+        error = "the tone mapper requires the HDR and bloom views";
         return false;
     }
 
-    VkDescriptorImageInfo image_info{};
-    image_info.sampler = sampler_;
-    image_info.imageView = hdr_view;
-    image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = descriptor_set_;
-    write.dstBinding = 0;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.pImageInfo = &image_info;
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    VkDescriptorImageInfo image_infos[2]{};
+    image_infos[0].sampler = sampler_;
+    image_infos[0].imageView = hdr_view;
+    image_infos[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    image_infos[1].sampler = sampler_;
+    image_infos[1].imageView = bloom_view;
+    image_infos[1].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkWriteDescriptorSet writes[2]{};
+    for (std::uint32_t index = 0; index < 2; ++index) {
+        writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[index].dstSet = descriptor_set_;
+        writes[index].dstBinding = index;
+        writes[index].descriptorCount = 1;
+        writes[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        writes[index].pImageInfo = &image_infos[index];
+    }
+    vkUpdateDescriptorSets(device_, 2, writes, 0, nullptr);
     return true;
 }
 

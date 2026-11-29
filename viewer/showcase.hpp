@@ -16,12 +16,14 @@ struct SceneSettings {
     float exposure = 1.0f;
     float environment_intensity = 1.0f;
     float environment_rotation = 0.0f;
+    float bloom_intensity = 0.0f;
 };
 
 inline constexpr SceneSettings kShowcaseSettings{
     .exposure = 0.9f,
     .environment_intensity = 0.6f,
     .environment_rotation = 0.596902604f,
+    .bloom_intensity = 0.5f,
 };
 
 }  // namespace aurora::viewer

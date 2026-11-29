@@ -3,6 +3,7 @@
 #include <chrono>
 #include <optional>
 #include <thread>
+#include <utility>
 
 // Shared pixel-sampling probe for the real-window tests. Both platform capture
 // pixel types expose 8-bit red, green, and blue members.
@@ -25,27 +26,27 @@ template <typename Pixel> [[nodiscard]] int pixel_level(const Pixel& pixel) {
     return pixel.red + pixel.green + pixel.blue;
 }
 
-// Polls `capture` until three consecutive samples are equal and, when
+// Polls `capture` until three consecutive values compare equal and, when
 // `previous` is set, differ from it. The extra sample gives the compositor a
-// full poll interval to finish presenting before the sample is trusted.
-// Returns the settled sample, or nullopt before the timeout.
-template <typename Pixel, typename Capture>
-[[nodiscard]] std::optional<Pixel>
-wait_for_settled_pixel(Capture&& capture, std::optional<Pixel> previous,
+// full poll interval to finish presenting before the value is trusted.
+// Returns the settled value, or nullopt before the timeout.
+template <typename Value, typename Capture, typename Same>
+[[nodiscard]] std::optional<Value>
+wait_for_settled_value(Capture&& capture, std::optional<Value> previous, Same same,
                        std::chrono::milliseconds timeout = std::chrono::milliseconds(3000)) {
     constexpr int kStableIntervals = 2;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
-    std::optional<Pixel> settled;
+    std::optional<Value> settled;
     int stable = 0;
     while (std::chrono::steady_clock::now() < deadline) {
-        if (std::optional<Pixel> sample = capture()) {
-            if (settled.has_value() && same_pixel(*settled, *sample)) {
+        if (std::optional<Value> sample = capture()) {
+            if (settled.has_value() && same(*settled, *sample)) {
                 ++stable;
             } else {
                 stable = 0;
             }
             if (stable >= kStableIntervals &&
-                (!previous.has_value() || !same_pixel(*previous, *sample))) {
+                (!previous.has_value() || !same(*previous, *sample))) {
                 return settled;
             }
             settled = *sample;
@@ -53,6 +54,15 @@ wait_for_settled_pixel(Capture&& capture, std::optional<Pixel> previous,
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     return std::nullopt;
+}
+
+template <typename Pixel, typename Capture>
+[[nodiscard]] std::optional<Pixel>
+wait_for_settled_pixel(Capture&& capture, std::optional<Pixel> previous,
+                       std::chrono::milliseconds timeout = std::chrono::milliseconds(3000)) {
+    return wait_for_settled_value<Pixel>(
+        std::forward<Capture>(capture), previous,
+        [](const Pixel& left, const Pixel& right) { return same_pixel(left, right); }, timeout);
 }
 
 }  // namespace aurora::test

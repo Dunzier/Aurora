@@ -106,12 +106,18 @@ aurora_embed_shader(engine/shaders/ibl_irradiance.frag frag kIblIrradianceFragme
 aurora_embed_shader(engine/shaders/ibl_prefilter.frag frag kIblPrefilterFragmentShader
     IBL_PREFILTER_HEADER)
 aurora_embed_shader(engine/shaders/ibl_brdf.frag frag kIblBrdfFragmentShader IBL_BRDF_HEADER)
+aurora_embed_shader(engine/shaders/bloom.vert vert kBloomVertexShader BLOOM_VERTEX_HEADER)
+aurora_embed_shader(engine/shaders/bloom_downsample.frag frag kBloomDownsampleFragmentShader
+    BLOOM_DOWNSAMPLE_HEADER)
+aurora_embed_shader(engine/shaders/bloom_upsample.frag frag kBloomUpsampleFragmentShader
+    BLOOM_UPSAMPLE_HEADER)
 add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT_HEADER}
     ${SHADOW_VERTEX_HEADER} ${SHADOW_FRAGMENT_HEADER}
     ${TONEMAP_VERTEX_HEADER} ${TONEMAP_FRAGMENT_HEADER}
     ${SKYBOX_VERTEX_HEADER} ${SKYBOX_FRAGMENT_HEADER}
     ${IBL_VERTEX_HEADER} ${IBL_EQUIRECT_HEADER} ${IBL_IRRADIANCE_HEADER}
-    ${IBL_PREFILTER_HEADER} ${IBL_BRDF_HEADER})
+    ${IBL_PREFILTER_HEADER} ${IBL_BRDF_HEADER}
+    ${BLOOM_VERTEX_HEADER} ${BLOOM_DOWNSAMPLE_HEADER} ${BLOOM_UPSAMPLE_HEADER})
 
 # The asset importer is an internal library so the headless tests can drive the
 # parsers and decoders directly with fixture bytes. It contains no Vulkan and
@@ -131,6 +137,7 @@ target_include_directories(aurora_asset PRIVATE
 target_link_libraries(aurora_asset PRIVATE aurora_project_options)
 
 add_library(aurora STATIC
+    engine/src/bloom.cpp
     engine/src/engine.cpp
     engine/src/frame_graph.cpp
     engine/src/gpu_timing.cpp

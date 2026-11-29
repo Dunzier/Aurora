@@ -19,7 +19,16 @@ struct LoadedScene;
 
 namespace detail {
 class SceneStore;
-}
+
+// The per-frame Scene settings the backend renders with. The engine fills
+// this from the Scene's CPU state before rendering.
+struct SceneRenderSettings {
+    float exposure = 1.0f;
+    float environment_intensity = 1.0f;
+    float environment_rotation = 0.0f;
+    float bloom_intensity = 0.0f;
+};
+}  // namespace detail
 
 // Outcome of an engine lifecycle call. Operational failures are reported as
 // statuses with a descriptive error string rather than signalled as exceptions.
@@ -62,8 +71,9 @@ struct DeviceInfo {
 // the pass's stable label: "clear" for a frame without a scene, "shadow" for
 // the cascaded shadow pass, "skybox" for a Scene's Skybox, "opaque" for the
 // scene shading pass, "resolve" for resolving the multisampled scene image to
-// the single-sample HDR image (only while multisampling), and "tonemap" for
-// the pass that resolves the scene to the swapchain.
+// the single-sample HDR image (only while multisampling), "bloom" for the
+// bloom mip chain, and "tonemap" for the pass that resolves the scene to the
+// swapchain.
 struct GpuPassTiming {
     std::string name;
     double milliseconds = 0.0;
@@ -162,12 +172,13 @@ public:
 
     // Renders one imported scene: draws the scene's Environment behind its
     // meshes when one is attached, draws the meshes with the active camera
-    // into an HDR target, applies the scene's exposure and the ACES
-    // tone-mapping curve to the swapchain, and presents. While multisampling,
-    // the Skybox and meshes render into a multisampled image that is resolved
-    // into the HDR target first. It follows the same acquire/present, resize,
-    // and minimize behaviour as render_frame. The scene must belong to this
-    // engine. A scene without an active camera renders only the clear colour.
+    // into an HDR target, builds the Scene's bloom from the resolved image,
+    // applies the scene's exposure and the ACES tone-mapping curve to the
+    // swapchain, and presents. While multisampling, the Skybox and meshes
+    // render into a multisampled image that is resolved into the HDR target
+    // first. It follows the same acquire/present, resize, and minimize
+    // behaviour as render_frame. The scene must belong to this engine. A scene
+    // without an active camera renders only the clear colour.
     [[nodiscard]] virtual EngineStatus render_scene(SceneHandle scene, std::string& error);
 
     // Scene creation is CPU-side and legal before initialize. Each call
@@ -184,6 +195,15 @@ public:
     // foreign scene handles return InvalidArgument.
     [[nodiscard]] virtual EngineStatus set_scene_exposure(SceneHandle scene, float exposure,
                                                           std::string& error);
+
+    // Sets the Scene's bloom intensity: a finite, non-negative scale applied to
+    // the bloom the scene's bright highlights spread around themselves. The
+    // default is 0, which leaves the tone-mapped image unchanged. It is CPU-side
+    // scene state, so it is legal before initialize; invalid, stale, and foreign
+    // scene handles return InvalidArgument. The threshold and radius of the
+    // bloom are fixed engine constants.
+    [[nodiscard]] virtual EngineStatus set_scene_bloom_intensity(SceneHandle scene, float intensity,
+                                                                 std::string& error);
 
     // Loads a Radiance .hdr Environment for the Scene, replacing any Environment
     // already attached. Requires an initialized engine. Returns IoError for
@@ -289,8 +309,8 @@ private:
     virtual void release_environment(std::uint64_t scene_id) noexcept;
     virtual void release_scene(std::uint64_t scene_id) noexcept;
     [[nodiscard]] virtual EngineStatus
-    render_scene_data(std::uint64_t scene_id, const asset::LoadedScene& scene, float exposure,
-                      float environment_intensity, float environment_rotation, std::string& error);
+    render_scene_data(std::uint64_t scene_id, const asset::LoadedScene& scene,
+                      const detail::SceneRenderSettings& settings, std::string& error);
     virtual void shutdown_impl() noexcept;
 
     void release_all_scenes() noexcept;

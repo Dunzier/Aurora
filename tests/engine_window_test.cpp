@@ -10,11 +10,43 @@
 #include "harness.hpp"
 #include "ibl_occlusion_scenario.hpp"
 #include "pixel_probe.hpp"
+#include "showcase.hpp"
 #include "win32_test_utils.hpp"
 
 namespace {
 
 constexpr int kFramesPerSize = 3;
+
+struct ClientSums {
+    long long red = 0;
+    long long green = 0;
+    long long blue = 0;
+
+    [[nodiscard]] long long total() const noexcept {
+        return red + green + blue;
+    }
+};
+
+// Runs `render`, then polls the presented client area until the channel sums
+// settle and differ from `previous`. Keeps the window's message queue drained
+// so DWM keeps compositing its content while the test polls.
+template <typename Render>
+[[nodiscard]] std::optional<ClientSums>
+settled_client_sums(aurora::Window& window, std::optional<ClientSums> previous, Render&& render) {
+    render();
+    const auto capture = [&window]() -> std::optional<ClientSums> {
+        aurora::test::WindowCapture frame;
+        if (!aurora::test::capture_win32_window(window, frame)) {
+            return std::nullopt;
+        }
+        static_cast<void>(window.pump_events());
+        return ClientSums{frame.red_sum(), frame.green_sum(), frame.blue_sum()};
+    };
+    return aurora::test::wait_for_settled_value<ClientSums>(
+        capture, previous, [](const ClientSums& left, const ClientSums& right) {
+            return left.red == right.red && left.green == right.green && left.blue == right.blue;
+        });
+}
 
 }  // namespace
 
@@ -165,16 +197,17 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
 
     // A synthesized key light makes the imported scene shadow-casting, and the
     // multisampled scene path resolves into the HDR target, so its frames
-    // carry the stable shadow, opaque, resolve, and tonemap passes.
+    // carry the stable shadow, opaque, resolve, bloom, and tonemap passes.
     const aurora::GpuTiming& scene_timing = engine->gpu_timing();
     CHECK(scene_timing.available);
     CHECK(scene_timing.total_milliseconds >= 0.0);
-    CHECK_EQ(scene_timing.passes.size(), std::size_t{4});
-    if (scene_timing.passes.size() == 4) {
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{5});
+    if (scene_timing.passes.size() == 5) {
         CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
         CHECK_STR_EQ(scene_timing.passes[2].name, "resolve");
-        CHECK_STR_EQ(scene_timing.passes[3].name, "tonemap");
+        CHECK_STR_EQ(scene_timing.passes[3].name, "bloom");
+        CHECK_STR_EQ(scene_timing.passes[4].name, "tonemap");
     }
 
     const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 500, 400);
@@ -230,11 +263,12 @@ AURORA_TEST(engine_renders_scene_frames_with_the_requested_msaa_sample_count) {
     }
     const aurora::GpuTiming& single_sample_timing = engine->gpu_timing();
     CHECK(single_sample_timing.available);
-    CHECK_EQ(single_sample_timing.passes.size(), std::size_t{3});
-    if (single_sample_timing.passes.size() == 3) {
+    CHECK_EQ(single_sample_timing.passes.size(), std::size_t{4});
+    if (single_sample_timing.passes.size() == 4) {
         CHECK_STR_EQ(single_sample_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(single_sample_timing.passes[1].name, "opaque");
-        CHECK_STR_EQ(single_sample_timing.passes[2].name, "tonemap");
+        CHECK_STR_EQ(single_sample_timing.passes[2].name, "bloom");
+        CHECK_STR_EQ(single_sample_timing.passes[3].name, "tonemap");
     }
     engine->shutdown();
 
@@ -254,12 +288,13 @@ AURORA_TEST(engine_renders_scene_frames_with_the_requested_msaa_sample_count) {
     }
     const aurora::GpuTiming& multisample_timing = engine->gpu_timing();
     CHECK(multisample_timing.available);
-    CHECK_EQ(multisample_timing.passes.size(), std::size_t{4});
-    if (multisample_timing.passes.size() == 4) {
+    CHECK_EQ(multisample_timing.passes.size(), std::size_t{5});
+    if (multisample_timing.passes.size() == 5) {
         CHECK_STR_EQ(multisample_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(multisample_timing.passes[1].name, "opaque");
         CHECK_STR_EQ(multisample_timing.passes[2].name, "resolve");
-        CHECK_STR_EQ(multisample_timing.passes[3].name, "tonemap");
+        CHECK_STR_EQ(multisample_timing.passes[3].name, "bloom");
+        CHECK_STR_EQ(multisample_timing.passes[4].name, "tonemap");
     }
 
     engine->shutdown();
@@ -325,6 +360,130 @@ AURORA_TEST(engine_changes_the_msaa_sample_count_while_initialized) {
     window->close();
 }
 
+AURORA_TEST(engine_bloom_brightens_the_image_around_bright_highlights_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora bloom test", .size = {320, 240}, .visible = true}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+
+    // A strong extra light pushes the red quad's radiance well above the fixed
+    // bloom threshold, so the glow is measurable around the quad.
+    aurora::NodeHandle light_node;
+    CHECK(engine->create_node(scene, {}, light_node, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->set_node_light(scene, light_node,
+                                 aurora::DirectionalLight{.color = {1.0F, 1.0F, 1.0F},
+                                                          .intensity = 12.566370614F,
+                                                          .cast_shadows = false},
+                                 error) == aurora::EngineStatus::Ok);
+
+    // Bloom adds red light around the quad, so a higher intensity must raise
+    // the settled red sum of the presented client area.
+    const auto presented = [&](std::optional<ClientSums> previous, float bloom_intensity) {
+        return settled_client_sums(*window, previous, [&] {
+            CHECK(engine->set_scene_bloom_intensity(scene, bloom_intensity, error) ==
+                  aurora::EngineStatus::Ok);
+            for (int frame = 0; frame < kFramesPerSize; ++frame) {
+                CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+            }
+        });
+    };
+
+    const std::optional<ClientSums> flat = presented(std::nullopt, 0.0F);
+    const std::optional<ClientSums> bloomed = presented(flat, 1.0F);
+    CHECK(flat.has_value());
+    CHECK(bloomed.has_value());
+    if (flat.has_value() && bloomed.has_value()) {
+        // The glow adds materially more red than the flat image, not just a
+        // capture-level difference.
+        CHECK(bloomed->red > flat->red + flat->red / 10);
+    }
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_showcase_blooms_with_the_tuned_intensity_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora showcase bloom test", .size = {320, 240}, .visible = true}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "showcase/ibl-showcase.glb";
+    const std::filesystem::path environment =
+        std::filesystem::path(AURORA_ASSETS_DIR) /
+        "environments/kloofendal_48d_partly_cloudy_puresky_2k.hdr";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    aurora::EnvironmentHandle baked;
+    CHECK(engine->load_environment(scene, environment.string(), baked, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK(engine->set_scene_exposure(scene, aurora::viewer::kShowcaseSettings.exposure, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK(engine->set_scene_environment_intensity(
+              scene, aurora::viewer::kShowcaseSettings.environment_intensity, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK(engine->set_scene_environment_rotation(
+              scene, aurora::viewer::kShowcaseSettings.environment_rotation, error) ==
+          aurora::EngineStatus::Ok);
+
+    const auto presented = [&](std::optional<ClientSums> previous, float bloom_intensity) {
+        return settled_client_sums(*window, previous, [&] {
+            CHECK(engine->set_scene_bloom_intensity(scene, bloom_intensity, error) ==
+                  aurora::EngineStatus::Ok);
+            for (int frame = 0; frame < kFramesPerSize; ++frame) {
+                CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+            }
+        });
+    };
+
+    // The Showcase's sky and chrome highlights exceed the fixed threshold, so
+    // the tuned intensity must add visible energy to the presented image.
+    const std::optional<ClientSums> flat = presented(std::nullopt, 0.0F);
+    const std::optional<ClientSums> bloomed =
+        presented(flat, aurora::viewer::kShowcaseSettings.bloom_intensity);
+    CHECK(flat.has_value());
+    CHECK(bloomed.has_value());
+    if (flat.has_value() && bloomed.has_value()) {
+        CHECK(bloomed->total() > flat->total() + flat->total() / 100);
+    }
+
+    engine->shutdown();
+    window->close();
+}
+
 AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     std::string error;
     const auto window = aurora::Window::create(
@@ -373,13 +532,14 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     // resolved scene path keeps the resolve pass before tone mapping.
     const aurora::GpuTiming& environment_timing = engine->gpu_timing();
     CHECK(environment_timing.available);
-    CHECK_EQ(environment_timing.passes.size(), std::size_t{5});
-    if (environment_timing.passes.size() == 5) {
+    CHECK_EQ(environment_timing.passes.size(), std::size_t{6});
+    if (environment_timing.passes.size() == 6) {
         CHECK_STR_EQ(environment_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(environment_timing.passes[1].name, "skybox");
         CHECK_STR_EQ(environment_timing.passes[2].name, "opaque");
         CHECK_STR_EQ(environment_timing.passes[3].name, "resolve");
-        CHECK_STR_EQ(environment_timing.passes[4].name, "tonemap");
+        CHECK_STR_EQ(environment_timing.passes[4].name, "bloom");
+        CHECK_STR_EQ(environment_timing.passes[5].name, "tonemap");
     }
 
     // Captures the background above the centred red quad once the compositor

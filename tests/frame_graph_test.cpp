@@ -413,6 +413,92 @@ AURORA_TEST(frame_plan_orders_tonemap_after_opaque_and_transitions_the_hdr_targe
     }
 }
 
+AURORA_TEST(frame_plan_orders_bloom_between_the_scene_and_tone_mapping) {
+    ImageDesc swapchain;
+    swapchain.name = "swapchain";
+    swapchain.format = VK_FORMAT_B8G8R8A8_SRGB;
+    swapchain.extent = {1280, 720};
+    swapchain.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+    ImageDesc hdr;
+    hdr.name = "hdr";
+    hdr.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    hdr.extent = {1280, 720};
+    hdr.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    ImageDesc bloom;
+    bloom.name = "bloom";
+    bloom.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    bloom.extent = {640, 360};
+    bloom.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    PassDesc opaque = pass("opaque");
+    opaque.writes.push_back(color_write(1));
+
+    // The bloom pass reads the resolved scene image and writes the
+    // half-resolution result tone mapping adds.
+    PassDesc bloom_pass = pass("bloom");
+    bloom_pass.reads.push_back(sampled_read(1));
+    bloom_pass.writes.push_back(color_write(2));
+
+    PassDesc tonemap = pass("tonemap");
+    tonemap.reads.push_back(sampled_read(1));
+    tonemap.reads.push_back(sampled_read(2));
+    tonemap.writes.push_back(color_write(0));
+
+    const std::vector<ImageDesc> images{swapchain, hdr, bloom};
+    const std::vector<PassDesc> passes{opaque, bloom_pass, tonemap};
+    FramePlan plan;
+    std::string error;
+    CHECK(build_frame_plan(images, passes, plan, error));
+    CHECK_EQ(plan.passes.size(), std::size_t{3});
+    if (plan.passes.size() != 3) {
+        return;
+    }
+    CHECK_STR_EQ(plan.passes[0].name, "opaque");
+    CHECK_STR_EQ(plan.passes[1].name, "bloom");
+    CHECK_STR_EQ(plan.passes[2].name, "tonemap");
+
+    // Bloom waits for the opaque write and transitions its own target to a
+    // colour attachment.
+    const PlannedBarrier* hdr_before_bloom = find_barrier(plan.passes[1], 1);
+    const PlannedBarrier* bloom_before_bloom = find_barrier(plan.passes[1], 2);
+    CHECK(hdr_before_bloom != nullptr);
+    CHECK(bloom_before_bloom != nullptr);
+    if (hdr_before_bloom != nullptr) {
+        CHECK_EQ(hdr_before_bloom->old_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(hdr_before_bloom->new_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        CHECK_EQ(hdr_before_bloom->src_stage, kColorAttachmentStage);
+        CHECK_EQ(hdr_before_bloom->src_access, kColorWriteAccess);
+        CHECK_EQ(hdr_before_bloom->dst_stage, kFragmentReadStage);
+        CHECK_EQ(hdr_before_bloom->dst_access, kSampledReadAccess);
+    }
+    if (bloom_before_bloom != nullptr) {
+        CHECK_EQ(bloom_before_bloom->old_layout, VK_IMAGE_LAYOUT_UNDEFINED);
+        CHECK_EQ(bloom_before_bloom->new_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(bloom_before_bloom->dst_stage, kColorAttachmentStage);
+        CHECK_EQ(bloom_before_bloom->dst_access, kColorWriteAccess);
+    }
+
+    // Tone mapping waits for the bloom write and the swapchain transition; the
+    // HDR read after bloom's read needs no barrier. The bloom image becomes
+    // shader-readable.
+    const PlannedBarrier* hdr_before_tonemap = find_barrier(plan.passes[2], 1);
+    const PlannedBarrier* bloom_before_tonemap = find_barrier(plan.passes[2], 2);
+    const PlannedBarrier* swapchain_before_tonemap = find_barrier(plan.passes[2], 0);
+    CHECK(hdr_before_tonemap == nullptr);
+    CHECK(bloom_before_tonemap != nullptr);
+    CHECK(swapchain_before_tonemap != nullptr);
+    if (bloom_before_tonemap != nullptr) {
+        CHECK_EQ(bloom_before_tonemap->old_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(bloom_before_tonemap->new_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        CHECK_EQ(bloom_before_tonemap->src_stage, kColorAttachmentStage);
+        CHECK_EQ(bloom_before_tonemap->src_access, kColorWriteAccess);
+        CHECK_EQ(bloom_before_tonemap->dst_stage, kFragmentReadStage);
+        CHECK_EQ(bloom_before_tonemap->dst_access, kSampledReadAccess);
+    }
+}
+
 AURORA_TEST(frame_plan_orders_skybox_before_opaque_and_transitions_the_hdr_target) {
     ImageDesc swapchain;
     swapchain.name = "swapchain";

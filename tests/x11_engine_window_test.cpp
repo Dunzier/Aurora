@@ -103,12 +103,13 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
     const aurora::GpuTiming& scene_timing = engine->gpu_timing();
     CHECK(scene_timing.available);
     CHECK(scene_timing.total_milliseconds >= 0.0);
-    CHECK_EQ(scene_timing.passes.size(), std::size_t{4});
-    if (scene_timing.passes.size() == 4) {
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{5});
+    if (scene_timing.passes.size() == 5) {
         CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
         CHECK_STR_EQ(scene_timing.passes[2].name, "resolve");
-        CHECK_STR_EQ(scene_timing.passes[3].name, "tonemap");
+        CHECK_STR_EQ(scene_timing.passes[3].name, "bloom");
+        CHECK_STR_EQ(scene_timing.passes[4].name, "tonemap");
     }
 
     Display* display = XOpenDisplay(nullptr);
@@ -233,13 +234,14 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_an_x11_window) {
     // resolved scene path keeps the resolve pass before tone mapping.
     const aurora::GpuTiming& environment_timing = engine->gpu_timing();
     CHECK(environment_timing.available);
-    CHECK_EQ(environment_timing.passes.size(), std::size_t{5});
-    if (environment_timing.passes.size() == 5) {
+    CHECK_EQ(environment_timing.passes.size(), std::size_t{6});
+    if (environment_timing.passes.size() == 6) {
         CHECK_STR_EQ(environment_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(environment_timing.passes[1].name, "skybox");
         CHECK_STR_EQ(environment_timing.passes[2].name, "opaque");
         CHECK_STR_EQ(environment_timing.passes[3].name, "resolve");
-        CHECK_STR_EQ(environment_timing.passes[4].name, "tonemap");
+        CHECK_STR_EQ(environment_timing.passes[4].name, "bloom");
+        CHECK_STR_EQ(environment_timing.passes[5].name, "tonemap");
     }
 
     Display* display = XOpenDisplay(nullptr);

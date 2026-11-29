@@ -62,6 +62,34 @@ struct WindowCapture {
         result.blue = static_cast<int>(pixel & 0xFFU);
         return result;
     }
+
+    // The sums of the 8-bit channels over the client area, for "materially
+    // brighter" checks that compare whole presented images.
+    [[nodiscard]] long long red_sum() const noexcept {
+        return channel_sum(16U);
+    }
+    [[nodiscard]] long long green_sum() const noexcept {
+        return channel_sum(8U);
+    }
+    [[nodiscard]] long long blue_sum() const noexcept {
+        return channel_sum(0U);
+    }
+
+private:
+    [[nodiscard]] long long channel_sum(unsigned shift) const noexcept {
+        long long sum = 0;
+        for (int y = 0; y < client_height; ++y) {
+            for (int x = 0; x < client_width; ++x) {
+                const auto index =
+                    static_cast<std::size_t>(client_y + y) * static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(client_x + x);
+                if (index < pixels.size()) {
+                    sum += (pixels[index] >> shift) & 0xFFU;
+                }
+            }
+        }
+        return sum;
+    }
 };
 
 // Captures a visible window through PrintWindow, which renders the

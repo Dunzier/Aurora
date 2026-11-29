@@ -1,15 +1,18 @@
 #version 450
 
-// Manual exposure and the ACES fitted curve map the linear HDR scene image to
-// displayable values. An sRGB swapchain attachment encodes the result, but a
-// non-sRGB fallback does not, so the shader applies the transfer itself there.
+// The Scene's bloom is added to the resolved HDR image before exposure, so the
+// ACES curve compresses the combined image. An sRGB swapchain attachment
+// encodes the result, but a non-sRGB fallback does not, so the shader applies
+// the transfer itself there.
 layout(constant_id = 0) const uint kApplySrgbTransfer = 0u;
 
 layout(push_constant) uniform PushConstants {
     float exposure;
+    float bloom_intensity;
 } push;
 
 layout(set = 0, binding = 0) uniform sampler2D hdr_color;
+layout(set = 0, binding = 1) uniform sampler2D bloom_color;
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
@@ -30,7 +33,9 @@ vec3 srgb_transfer(vec3 color) {
 }
 
 void main() {
-    vec3 color = texture(hdr_color, v_uv).rgb * push.exposure;
+    vec3 color = texture(hdr_color, v_uv).rgb +
+                 texture(bloom_color, v_uv).rgb * push.bloom_intensity;
+    color *= push.exposure;
     color = aces_fitted(color);
     if (kApplySrgbTransfer != 0u) {
         color = srgb_transfer(color);

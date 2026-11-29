@@ -22,6 +22,8 @@ struct SceneData {
     float environment_intensity = 1.0F;
     // The Environment's rotation about +Y in radians.
     float environment_rotation = 0.0F;
+    // The scale applied to the bloom tone mapping adds before exposure.
+    float bloom_intensity = 0.0F;
 };
 
 // Owns the CPU side of every scene. Scene IDs come from one process-wide

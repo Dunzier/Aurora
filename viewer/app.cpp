@@ -57,6 +57,11 @@ bool apply_scene_settings(Engine& engine, SceneHandle scene, const SceneSettings
         error = "failed to set the environment rotation: " + error;
         return false;
     }
+    if (engine.set_scene_bloom_intensity(scene, settings.bloom_intensity, error) !=
+        EngineStatus::Ok) {
+        error = "failed to set the bloom intensity: " + error;
+        return false;
+    }
     return true;
 }
 

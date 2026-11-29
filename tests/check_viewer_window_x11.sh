@@ -152,7 +152,13 @@ case "$scene_kind" in
             echo "the $scene_kind check needs a scene path" >&2
             exit 2
         fi
-        run_case "$scene_kind" "$scene" --environment none
+        # The solid acceptance runs at one sample, the pre-MSAA path; the other
+        # modes run the default 4x, so both counts are validated end to end.
+        if [ "$scene_kind" = "solid" ]; then
+            run_case "$scene_kind" "$scene" --environment none --msaa 1
+        else
+            run_case "$scene_kind" "$scene" --environment none
+        fi
         ;;
     ibl)
         if [ -z "$scene" ] || [ -z "$environment" ]; then

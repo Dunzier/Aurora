@@ -4,8 +4,10 @@
 #include <aurora/engine.hpp>
 #include <aurora/window.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -38,8 +40,10 @@ struct RunTrace {
     float exposure = 0.0f;
     float environment_intensity = 0.0f;
     float environment_rotation = 0.0f;
+    std::uint32_t msaa_samples = 0;
     int scene_render_calls = 0;
     int resize_calls = 0;
+    int msaa_calls = 0;
     int shutdown_calls = 0;
     bool resize_callback_registered = false;
     aurora::EngineDesc init_desc{};
@@ -51,11 +55,13 @@ struct RunTrace {
     aurora::EngineStatus environment_load_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus scene_render_status = aurora::EngineStatus::Ok;
     aurora::EngineStatus resize_status = aurora::EngineStatus::Ok;
+    aurora::EngineStatus msaa_status = aurora::EngineStatus::Ok;
     std::string initialize_error = "initialize refused";
     std::string load_error = "scene asset is invalid";
     std::string environment_load_error = "environment asset is invalid";
     std::string scene_render_error = "device lost";
     std::string resize_error = "resize refused";
+    std::string msaa_error = "sample count refused";
     aurora::DeviceInfo device{.name = "Aurora Test Device",
                               .type = aurora::DeviceType::DiscreteGpu};
     aurora::GpuTiming gpu_timing;
@@ -143,6 +149,16 @@ public:
             error = trace_->initialize_error;
         }
         return trace_->initialize_status;
+    }
+
+    aurora::EngineStatus set_msaa_samples(std::uint32_t samples, std::string& error) override {
+        ++trace_->msaa_calls;
+        trace_->msaa_samples = samples;
+        trace_->events.push_back("engine.set_msaa_samples");
+        if (trace_->msaa_status != aurora::EngineStatus::Ok) {
+            error = trace_->msaa_error;
+        }
+        return trace_->msaa_status;
     }
 
     aurora::EngineStatus render_frame(std::string& error) override {
@@ -265,17 +281,21 @@ int run_viewer(
     const aurora::viewer::WindowFactory& window_factory,
     const aurora::viewer::EngineFactory& engine_factory, aurora::Logger& logger,
     std::string_view scene_path = kScenePath, std::string_view environment_path = {},
-    const aurora::viewer::SceneSettings& settings = {},
+    const aurora::viewer::SceneSettings& settings = {}, std::uint32_t msaa_samples = 4,
     aurora::viewer::Clock clock = [] { return std::chrono::steady_clock::now(); }) {
     return aurora::viewer::run(window_factory, engine_factory, scene_path, environment_path,
-                               settings, kWindowTitle, logger, std::move(clock));
+                               settings, msaa_samples, kWindowTitle, logger, std::move(clock));
 }
 
 // The engine calls every Viewer run makes while it sets the Scene up, before
 // the first frame. Tests append the calls a particular run adds.
 std::vector<std::string> scene_setup_events() {
-    return {"engine.initialize", "engine.load_scene", "engine.set_scene_exposure",
-            "engine.set_scene_environment_intensity", "engine.set_scene_environment_rotation"};
+    return {"engine.set_msaa_samples",
+            "engine.initialize",
+            "engine.load_scene",
+            "engine.set_scene_exposure",
+            "engine.set_scene_environment_intensity",
+            "engine.set_scene_environment_rotation"};
 }
 
 // The setup calls, an optional middle, then the steady-state loop and
@@ -298,8 +318,63 @@ AURORA_TEST(viewer_options_default_to_the_bundled_showcase_and_environment) {
     CHECK_STR_EQ(options.error, "");
     CHECK_STR_EQ(options.scene_path, aurora::viewer::kShowcaseScenePath);
     CHECK_STR_EQ(options.environment_path, aurora::viewer::kShowcaseEnvironmentPath);
+    CHECK_EQ(options.msaa_samples, std::uint32_t{4});
     CHECK(!options.scene_supplied);
     CHECK(!options.environment_supplied);
+}
+
+AURORA_TEST(viewer_options_accept_each_msaa_sample_count) {
+    const auto parse_msaa = [](const char* value) {
+        const char* argv[] = {"aurora-viewer", "--msaa", value};
+        return aurora::viewer::parse_options(3, argv);
+    };
+
+    const aurora::viewer::Options one = parse_msaa("1");
+    CHECK_STR_EQ(one.error, "");
+    CHECK_EQ(one.msaa_samples, std::uint32_t{1});
+
+    const aurora::viewer::Options two = parse_msaa("2");
+    CHECK_STR_EQ(two.error, "");
+    CHECK_EQ(two.msaa_samples, std::uint32_t{2});
+
+    const aurora::viewer::Options four = parse_msaa("4");
+    CHECK_STR_EQ(four.error, "");
+    CHECK_EQ(four.msaa_samples, std::uint32_t{4});
+
+    const aurora::viewer::Options eight = parse_msaa("8");
+    CHECK_STR_EQ(eight.error, "");
+    CHECK_EQ(eight.msaa_samples, std::uint32_t{8});
+
+    // The option combines with a scene path in either order.
+    const char* combined_argv[] = {"aurora-viewer", "--msaa", "2", "my-scene.glb"};
+    const aurora::viewer::Options combined = aurora::viewer::parse_options(4, combined_argv);
+    CHECK_STR_EQ(combined.error, "");
+    CHECK_EQ(combined.msaa_samples, std::uint32_t{2});
+    CHECK_STR_EQ(combined.scene_path, "my-scene.glb");
+}
+
+AURORA_TEST(viewer_options_reject_invalid_msaa_values) {
+    const auto parse_msaa = [](const char* value) {
+        const char* argv[] = {"aurora-viewer", "--msaa", value};
+        return aurora::viewer::parse_options(3, argv);
+    };
+
+    for (const char* invalid : {"0", "3", "16", "abc", "", "-1", "4x"}) {
+        const aurora::viewer::Options options = parse_msaa(invalid);
+        if (options.error.find("--msaa") == std::string::npos) {
+            aurora::test::report_failure(__FILE__, __LINE__,
+                                         std::string("--msaa ") + invalid +
+                                             " was not rejected with a --msaa error");
+        }
+    }
+
+    const char* missing_argv[] = {"aurora-viewer", "--msaa"};
+    const aurora::viewer::Options missing = aurora::viewer::parse_options(2, missing_argv);
+    CHECK(missing.error.find("--msaa") != std::string::npos);
+
+    const char* twice_argv[] = {"aurora-viewer", "--msaa", "1", "--msaa", "2"};
+    const aurora::viewer::Options twice = aurora::viewer::parse_options(5, twice_argv);
+    CHECK(twice.error.find("only one --msaa") != std::string::npos);
 }
 
 AURORA_TEST(viewer_options_accept_one_scene_path_and_the_version_flag) {
@@ -473,6 +548,67 @@ AURORA_TEST(viewer_applies_tuned_settings_and_loads_the_bundled_environment) {
     CHECK(trace.events == expected_run_events({"engine.load_environment"}));
 }
 
+AURORA_TEST(viewer_applies_the_msaa_sample_count_before_initializing) {
+    RunTrace default_trace;
+    default_trace.pump_results = {true, false};
+    std::ostringstream default_output;
+    aurora::Logger default_logger(default_output);
+
+    CHECK_EQ(run_viewer(make_window_factory(default_trace), make_engine_factory(default_trace),
+                        default_logger),
+             0);
+    CHECK_EQ(default_trace.msaa_calls, 1);
+    CHECK_EQ(default_trace.msaa_samples, std::uint32_t{4});
+    CHECK(default_trace.events == expected_run_events());
+
+    RunTrace one_trace;
+    std::ostringstream one_output;
+    aurora::Logger one_logger(one_output);
+    const char* argv[] = {"aurora-viewer", "--msaa", "1"};
+    const aurora::viewer::Options options = aurora::viewer::parse_options(3, argv);
+    CHECK_STR_EQ(options.error, "");
+
+    CHECK_EQ(run_viewer(make_window_factory(one_trace), make_engine_factory(one_trace), one_logger,
+                        options.scene_path, options.environment_path,
+                        aurora::viewer::scene_settings(options), options.msaa_samples),
+             0);
+    CHECK_EQ(one_trace.msaa_calls, 1);
+    CHECK_EQ(one_trace.msaa_samples, std::uint32_t{1});
+
+    // The count must be applied while the engine is still uninitialized.
+    const auto msaa_event =
+        std::find(one_trace.events.begin(), one_trace.events.end(), "engine.set_msaa_samples");
+    const auto initialize_event =
+        std::find(one_trace.events.begin(), one_trace.events.end(), "engine.initialize");
+    CHECK(msaa_event != one_trace.events.end());
+    CHECK(initialize_event != one_trace.events.end());
+    CHECK(msaa_event < initialize_event);
+}
+
+AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_the_msaa_sample_count_fails) {
+    RunTrace trace;
+    trace.msaa_status = aurora::EngineStatus::InvalidArgument;
+    trace.msaa_error = "the sample count must be 1, 2, 4, or 8";
+    trace.pump_results = {true};
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code =
+        run_viewer(make_window_factory(trace), make_engine_factory(trace), logger);
+
+    CHECK_EQ(exit_code, 1);
+    CHECK(output.str().find("the sample count must be 1, 2, 4, or 8") != std::string::npos);
+    CHECK_EQ(trace.msaa_calls, 1);
+    CHECK_EQ(trace.initialize_calls, 0);
+    CHECK_EQ(trace.load_calls, 0);
+    CHECK_EQ(trace.scene_render_calls, 0);
+    CHECK_EQ(trace.shutdown_calls, 1);
+    CHECK_EQ(trace.close_calls, 1);
+    CHECK(trace.events ==
+          (std::vector<std::string>{"engine.set_msaa_samples", "engine.shutdown", "window.close"}));
+}
+
 AURORA_TEST(viewer_applies_neutral_settings_to_user_content) {
     RunTrace trace;
     std::ostringstream output;
@@ -614,8 +750,8 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_initialization_fails) {
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.window_titles.empty());
     CHECK(!trace.resize_callback_registered);
-    CHECK(trace.events ==
-          (std::vector<std::string>{"engine.initialize", "engine.shutdown", "window.close"}));
+    CHECK(trace.events == (std::vector<std::string>{"engine.set_msaa_samples", "engine.initialize",
+                                                    "engine.shutdown", "window.close"}));
 }
 
 AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_scene_loading_fails) {
@@ -637,8 +773,9 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_scene_loading_fails) {
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.window_titles.empty());
     CHECK(!trace.resize_callback_registered);
-    CHECK(trace.events == (std::vector<std::string>{"engine.initialize", "engine.load_scene",
-                                                    "engine.shutdown", "window.close"}));
+    CHECK(trace.events ==
+          (std::vector<std::string>{"engine.set_msaa_samples", "engine.initialize",
+                                    "engine.load_scene", "engine.shutdown", "window.close"}));
 }
 
 AURORA_TEST(viewer_forwards_resizes_to_the_engine_and_logs_them) {
@@ -726,7 +863,7 @@ AURORA_TEST(viewer_does_not_log_gpu_timing_before_five_seconds) {
     std::chrono::steady_clock::time_point now;
 
     const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
-                                     kScenePath, {}, {}, one_second_per_call(now));
+                                     kScenePath, {}, {}, 4, one_second_per_call(now));
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.scene_render_calls, 3);
@@ -746,7 +883,7 @@ AURORA_TEST(viewer_logs_the_gpu_timing_snapshot_every_five_seconds) {
     std::chrono::steady_clock::time_point now;
 
     const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
-                                     kScenePath, {}, {}, one_second_per_call(now));
+                                     kScenePath, {}, {}, 4, one_second_per_call(now));
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.scene_render_calls, 10);
@@ -764,7 +901,7 @@ AURORA_TEST(viewer_logs_an_unavailable_gpu_timing_snapshot) {
     std::chrono::steady_clock::time_point now;
 
     const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
-                                     kScenePath, {}, {}, one_second_per_call(now));
+                                     kScenePath, {}, {}, 4, one_second_per_call(now));
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(count_occurrences(output.str(), "GPU timing: unavailable"), std::size_t{1});

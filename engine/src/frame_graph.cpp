@@ -390,36 +390,86 @@ VkImageLayout depth_attachment_layout(const GraphImage& image) {
                : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 }
 
+bool format_supports_samples(VkPhysicalDevice physical_device, VkFormat format,
+                             VkImageUsageFlags usage, VkSampleCountFlagBits samples) {
+    if (format == VK_FORMAT_UNDEFINED) {
+        return false;
+    }
+    VkImageFormatProperties properties{};
+    const VkResult result = vkGetPhysicalDeviceImageFormatProperties(
+        physical_device, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage, 0, &properties);
+    return result == VK_SUCCESS && (properties.sampleCounts & samples) != 0;
+}
+
 }  // namespace
 
 bool GraphResourcePool::create(VkPhysicalDevice physical_device, VkDevice device, VkExtent2D extent,
-                               std::string& error) {
+                               std::uint32_t requested_samples, std::string& error) {
     physical_device_ = physical_device;
-    if (!create_hdr(device, extent, error)) {
+    if (!choose_depth_format(error)) {
         return false;
     }
-    if (!create_depth(device, extent, error)) {
+    samples_ = supported_samples(requested_samples);
+    if (!create_targets(device, extent, error)) {
         return false;
     }
     return create_shadow(device, error);
 }
 
 bool GraphResourcePool::recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error) {
-    destroy_hdr(device);
-    destroy_depth(device);
-    if (!create_hdr(device, extent, error)) {
-        return false;
-    }
-    return create_depth(device, extent, error);
+    return recreate_targets(device, extent, static_cast<std::uint32_t>(samples_), error);
+}
+
+bool GraphResourcePool::recreate_targets(VkDevice device, VkExtent2D extent,
+                                         std::uint32_t requested_samples, std::string& error) {
+    const VkSampleCountFlagBits samples = supported_samples(requested_samples);
+    destroy_targets(device);
+    samples_ = samples;
+    return create_targets(device, extent, error);
 }
 
 void GraphResourcePool::destroy(VkDevice device) noexcept {
-    destroy_hdr(device);
-    destroy_depth(device);
+    destroy_targets(device);
     destroy_shadow(device);
     physical_device_ = VK_NULL_HANDLE;
+    samples_ = VK_SAMPLE_COUNT_1_BIT;
     depth_format_ = VK_FORMAT_UNDEFINED;
     shadow_format_ = VK_FORMAT_UNDEFINED;
+}
+
+VkSampleCountFlagBits
+GraphResourcePool::supported_samples(std::uint32_t requested_samples) const noexcept {
+    if (physical_device_ == VK_NULL_HANDLE || depth_format_ == VK_FORMAT_UNDEFINED) {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physical_device_, &properties);
+    const VkSampleCountFlagBits candidates[] = {VK_SAMPLE_COUNT_8_BIT, VK_SAMPLE_COUNT_4_BIT,
+                                                VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_1_BIT};
+    for (const VkSampleCountFlagBits candidate : candidates) {
+        if (static_cast<std::uint32_t>(candidate) > requested_samples) {
+            continue;
+        }
+        if ((properties.limits.framebufferColorSampleCounts & candidate) == 0 ||
+            (properties.limits.framebufferDepthSampleCounts & candidate) == 0) {
+            continue;
+        }
+        if (!format_supports_samples(physical_device_, hdr_format(), scene_color_usage(candidate),
+                                     candidate)) {
+            continue;
+        }
+        if (candidate != VK_SAMPLE_COUNT_1_BIT &&
+            !format_supports_samples(physical_device_, hdr_format(), hdr_usage(candidate),
+                                     VK_SAMPLE_COUNT_1_BIT)) {
+            continue;
+        }
+        if (!format_supports_samples(physical_device_, depth_format_,
+                                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, candidate)) {
+            continue;
+        }
+        return candidate;
+    }
+    return VK_SAMPLE_COUNT_1_BIT;
 }
 
 VkImageLayout GraphResourcePool::depth_layout() const noexcept {
@@ -430,100 +480,157 @@ VkImageLayout GraphResourcePool::shadow_layout() const noexcept {
     return depth_attachment_layout(shadow_);
 }
 
-bool GraphResourcePool::create_hdr(VkDevice device, VkExtent2D extent, std::string& error) {
+bool GraphResourcePool::create_targets(VkDevice device, VkExtent2D extent, std::string& error) {
     if (extent.width == 0 || extent.height == 0) {
-        error = "cannot create an HDR colour target for an empty extent";
+        error = "cannot create the scene colour targets for an empty extent";
         return false;
     }
-    // The HDR scene target is required, so initialization reports a device
-    // that cannot render into it instead of silently falling back to LDR.
-    VkFormatProperties format_properties{};
-    vkGetPhysicalDeviceFormatProperties(physical_device_, hdr_format(), &format_properties);
-    if ((format_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) == 0) {
-        error = "the device cannot render to VK_FORMAT_R16G16B16A16_SFLOAT, which the HDR "
-                "scene target requires";
+    scene_color_written_ = false;
+    hdr_written_ = false;
+    depth_written_ = false;
+
+    if (multisampled()) {
+        if (!create_color_target(device, extent, "multisampled scene colour target", hdr_format(),
+                                 samples_, scene_color_usage(samples_), scene_color_,
+                                 scene_color_memory_, error)) {
+            return false;
+        }
+    }
+    // The HDR target is required, so initialization reports a device that
+    // cannot render into it instead of silently falling back to LDR.
+    if (!create_color_target(device, extent, "HDR colour target", hdr_format(),
+                             VK_SAMPLE_COUNT_1_BIT, hdr_usage(samples_), hdr_, hdr_memory_,
+                             error)) {
+        destroy_targets(device);
+        return false;
+    }
+    if (!create_depth(device, extent, error)) {
+        destroy_targets(device);
+        return false;
+    }
+    return true;
+}
+
+void GraphResourcePool::destroy_targets(VkDevice device) noexcept {
+    destroy_color_target(device, scene_color_, scene_color_memory_);
+    destroy_color_target(device, hdr_, hdr_memory_);
+    destroy_depth(device);
+    scene_color_written_ = false;
+    hdr_written_ = false;
+    depth_written_ = false;
+}
+
+bool GraphResourcePool::create_color_target(VkDevice device, VkExtent2D extent,
+                                            const char* description, VkFormat format,
+                                            VkSampleCountFlagBits samples, VkImageUsageFlags usage,
+                                            GraphImage& image, VkDeviceMemory& memory,
+                                            std::string& error) {
+    if (!format_supports_samples(physical_device_, format, usage, samples)) {
+        error = std::string("the device cannot create the ") + description + " with " +
+                std::to_string(samples) + " samples";
         return false;
     }
 
     VkImageCreateInfo image_info{};
     image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     image_info.imageType = VK_IMAGE_TYPE_2D;
-    image_info.format = hdr_format();
+    image_info.format = format;
     image_info.extent = {extent.width, extent.height, 1};
     image_info.mipLevels = 1;
     image_info.arrayLayers = 1;
-    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.samples = samples;
     image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image_info.usage = usage;
     image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkResult result = vkCreateImage(device, &image_info, nullptr, &hdr_.image);
+    VkResult result = vkCreateImage(device, &image_info, nullptr, &image.image);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkCreateImage", result);
         return false;
     }
 
     VkMemoryRequirements requirements{};
-    vkGetImageMemoryRequirements(device, hdr_.image, &requirements);
+    vkGetImageMemoryRequirements(device, image.image, &requirements);
     const std::uint32_t memory_type = find_memory_type(
         physical_device_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
-        error = "no device-local memory type for the HDR colour target";
-        destroy_hdr(device);
+        error = std::string("no device-local memory type for the ") + description;
+        destroy_color_target(device, image, memory);
         return false;
     }
     VkMemoryAllocateInfo allocation{};
     allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = memory_type;
-    result = vkAllocateMemory(device, &allocation, nullptr, &hdr_memory_);
+    result = vkAllocateMemory(device, &allocation, nullptr, &memory);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkAllocateMemory", result);
-        destroy_hdr(device);
+        destroy_color_target(device, image, memory);
         return false;
     }
-    result = vkBindImageMemory(device, hdr_.image, hdr_memory_, 0);
+    result = vkBindImageMemory(device, image.image, memory, 0);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkBindImageMemory", result);
-        destroy_hdr(device);
+        destroy_color_target(device, image, memory);
         return false;
     }
 
     VkImageViewCreateInfo view_info{};
     view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    view_info.image = hdr_.image;
+    view_info.image = image.image;
     view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view_info.format = hdr_format();
+    view_info.format = format;
     view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     view_info.subresourceRange.levelCount = 1;
     view_info.subresourceRange.layerCount = 1;
-    result = vkCreateImageView(device, &view_info, nullptr, &hdr_.view);
+    result = vkCreateImageView(device, &view_info, nullptr, &image.view);
     if (result != VK_SUCCESS) {
         error = vk_failure("vkCreateImageView", result);
-        destroy_hdr(device);
+        destroy_color_target(device, image, memory);
         return false;
     }
-    hdr_.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    hdr_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    hdr_written_ = false;
+    image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return true;
 }
 
-void GraphResourcePool::destroy_hdr(VkDevice device) noexcept {
+void GraphResourcePool::destroy_color_target(VkDevice device, GraphImage& image,
+                                             VkDeviceMemory& memory) noexcept {
     if (device != VK_NULL_HANDLE) {
-        if (hdr_.view != VK_NULL_HANDLE) {
-            vkDestroyImageView(device, hdr_.view, nullptr);
+        if (image.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device, image.view, nullptr);
         }
-        if (hdr_.image != VK_NULL_HANDLE) {
-            vkDestroyImage(device, hdr_.image, nullptr);
+        if (image.image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, image.image, nullptr);
         }
-        if (hdr_memory_ != VK_NULL_HANDLE) {
-            vkFreeMemory(device, hdr_memory_, nullptr);
+        if (memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device, memory, nullptr);
         }
     }
-    hdr_ = GraphImage{};
-    hdr_memory_ = VK_NULL_HANDLE;
-    hdr_written_ = false;
+    image = GraphImage{};
+    memory = VK_NULL_HANDLE;
+}
+
+bool GraphResourcePool::choose_depth_format(std::string& error) {
+    if (depth_format_ != VK_FORMAT_UNDEFINED) {
+        return true;
+    }
+    const VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
+                                   VK_FORMAT_D16_UNORM};
+    for (VkFormat candidate : candidates) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(physical_device_, candidate, &properties);
+        if ((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) !=
+            0) {
+            depth_format_ = candidate;
+            break;
+        }
+    }
+    if (depth_format_ == VK_FORMAT_UNDEFINED) {
+        error = "no supported depth attachment format was found";
+        return false;
+    }
+    return true;
 }
 
 bool GraphResourcePool::create_depth(VkDevice device, VkExtent2D extent, std::string& error) {
@@ -532,21 +639,14 @@ bool GraphResourcePool::create_depth(VkDevice device, VkExtent2D extent, std::st
         return false;
     }
     if (depth_format_ == VK_FORMAT_UNDEFINED) {
-        const VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
-                                       VK_FORMAT_D16_UNORM};
-        for (VkFormat candidate : candidates) {
-            VkFormatProperties properties{};
-            vkGetPhysicalDeviceFormatProperties(physical_device_, candidate, &properties);
-            if ((properties.optimalTilingFeatures &
-                 VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
-                depth_format_ = candidate;
-                break;
-            }
-        }
-        if (depth_format_ == VK_FORMAT_UNDEFINED) {
-            error = "no supported depth attachment format was found";
-            return false;
-        }
+        error = "the depth format must be chosen before the depth image is created";
+        return false;
+    }
+    if (!format_supports_samples(physical_device_, depth_format_,
+                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, samples_)) {
+        error = "the device cannot create the depth image with " + std::to_string(samples_) +
+                " samples";
+        return false;
     }
 
     VkImageCreateInfo image_info{};
@@ -556,7 +656,7 @@ bool GraphResourcePool::create_depth(VkDevice device, VkExtent2D extent, std::st
     image_info.extent = {extent.width, extent.height, 1};
     image_info.mipLevels = 1;
     image_info.arrayLayers = 1;
-    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.samples = samples_;
     image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
     image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;

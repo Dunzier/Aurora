@@ -39,13 +39,18 @@ public:
     ~SkyboxRenderer() = default;
 
     // Creates the sampler, descriptor sets, pipeline layout, and pipeline for
-    // the HDR and depth formats the skybox renders against.
+    // the HDR and depth formats the skybox renders against. `samples` is the
+    // sample count of both attachments.
     [[nodiscard]] bool create(VkDevice device, VkFormat color_format, VkFormat depth_format,
-                              std::string& error);
+                              VkSampleCountFlagBits samples, std::string& error);
 
     // Releases everything. The device must be idle. Safe before create and
     // safe to call more than once.
     void destroy(VkDevice device) noexcept;
+
+    // Rebuilds the pipeline for a new attachment sample count. The device must
+    // be idle.
+    [[nodiscard]] bool recreate_pipeline(VkSampleCountFlagBits samples, std::string& error);
 
     // Records the fullscreen pass into an already-open dynamic-rendering scope
     // whose color attachment is the HDR target and depth attachment is the
@@ -63,6 +68,7 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkFormat color_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;

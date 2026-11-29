@@ -2,20 +2,23 @@
 
 #include "showcase.hpp"
 
+#include <cstdint>
 #include <string>
 
 namespace aurora::viewer {
 
 // The command line Aurora's reference Viewer accepts: an optional scene path,
-// `--environment <path>` or `--environment none`, and the --version flag. An
-// empty `environment_path` means no Environment: no image-based lighting and
-// no Skybox.
+// `--environment <path>` or `--environment none`, `--msaa <1|2|4|8>`, and the
+// --version flag. An empty `environment_path` means no Environment: no
+// image-based lighting and no Skybox.
 struct Options {
     bool show_version = false;
     std::string scene_path = kShowcaseScenePath;
     std::string environment_path = kShowcaseEnvironmentPath;
+    std::uint32_t msaa_samples = 4;
     bool scene_supplied = false;
     bool environment_supplied = false;
+    bool msaa_supplied = false;
     std::string error;
 };
 

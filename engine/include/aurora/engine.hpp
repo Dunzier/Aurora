@@ -61,8 +61,9 @@ struct DeviceInfo {
 // The GPU time one frame's pass spent, averaged over recent frames. `name` is
 // the pass's stable label: "clear" for a frame without a scene, "shadow" for
 // the cascaded shadow pass, "skybox" for a Scene's Skybox, "opaque" for the
-// scene shading pass, and "tonemap" for the pass that resolves the scene to
-// the swapchain.
+// scene shading pass, "resolve" for resolving the multisampled scene image to
+// the single-sample HDR image (only while multisampling), and "tonemap" for
+// the pass that resolves the scene to the swapchain.
 struct GpuPassTiming {
     std::string name;
     double milliseconds = 0.0;
@@ -130,13 +131,43 @@ public:
     // frame. A negative dimension is invalid and returns InvalidArgument.
     [[nodiscard]] virtual EngineStatus resize(WindowSize size, std::string& error) = 0;
 
+    // Sets the number of samples the scene path renders with. Accepted values
+    // are 1, 2, 4, and 8; any other value returns InvalidArgument. The
+    // setting is engine state, so it is legal before initialize and persists
+    // across shutdown. The default is 4. The count is clamped to what the
+    // device supports for the scene colour and depth targets, so an
+    // unsupported request falls back to the highest supported count at or
+    // below it; devices without multisampled rendering fall back to 1.
+    //
+    // While initialized, a change recreates the multisampled colour and depth
+    // targets, the single-sample HDR image, and the affected pipelines before
+    // the next frame; the device is made idle first. A failed recreation
+    // returns VulkanError. While the window is minimized or its surface has no
+    // drawable area there is no frame to prepare, so the change waits for the
+    // swapchain recreation that follows the next restore.
+    //
+    // With more than one sample, the Skybox and opaque passes render into a
+    // multisampled R16G16B16A16_SFLOAT colour image and multisampled depth,
+    // and a resolve pass resolves them into the single-sample HDR image that
+    // tone mapping consumes. The shadow pass stays single-sample. At one
+    // sample the scene renders directly into the HDR image and no resolve
+    // runs.
+    [[nodiscard]] virtual EngineStatus set_msaa_samples(std::uint32_t samples, std::string& error);
+
+    // The sample count the scene path renders with: the configured value
+    // before initialize, and the requested value clamped to the device's
+    // supported count afterwards. A change made while the surface had no
+    // drawable area is not reported until it is applied.
+    [[nodiscard]] virtual std::uint32_t msaa_samples() const noexcept;
+
     // Renders one imported scene: draws the scene's Environment behind its
     // meshes when one is attached, draws the meshes with the active camera
     // into an HDR target, applies the scene's exposure and the ACES
-    // tone-mapping curve to the swapchain, and presents. It follows the same
-    // acquire/present, resize, and minimize behaviour as render_frame. The
-    // scene must belong to this engine. A scene without an active camera
-    // renders only the clear colour.
+    // tone-mapping curve to the swapchain, and presents. While multisampling,
+    // the Skybox and meshes render into a multisampled image that is resolved
+    // into the HDR target first. It follows the same acquire/present, resize,
+    // and minimize behaviour as render_frame. The scene must belong to this
+    // engine. A scene without an active camera renders only the clear colour.
     [[nodiscard]] virtual EngineStatus render_scene(SceneHandle scene, std::string& error);
 
     // Scene creation is CPU-side and legal before initialize. Each call

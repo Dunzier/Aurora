@@ -53,13 +53,20 @@ public:
 
     // `hdr_format` is the color attachment format of the scene pipelines, not
     // the swapchain's: tone mapping resolves the frame to the swapchain.
+    // `samples` is the sample count of the colour and depth attachments the
+    // scene pipelines render into; the shadow pipelines always stay at one.
     [[nodiscard]] bool create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
                               std::uint32_t queue_family, VkFormat hdr_format,
-                              VkFormat depth_format, const ShadowMap& shadow, std::string& error);
+                              VkFormat depth_format, VkSampleCountFlagBits samples,
+                              const ShadowMap& shadow, std::string& error);
 
     // Releases everything. The device must be idle. Safe before create and
     // safe to call more than once.
     void destroy(VkDevice device) noexcept;
+
+    // Rebuilds the scene pipelines for a new attachment sample count, keeping
+    // the uploaded scenes. The device must be idle.
+    [[nodiscard]] bool recreate_pipelines(VkSampleCountFlagBits samples, std::string& error);
 
     // Uploads a scene's meshes and textures. Replaces any resources already
     // associated with the same scene ID.
@@ -212,6 +219,7 @@ private:
     std::array<FrameState, kFramesInFlight> frame_state_{};
     VkFormat hdr_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
 
     GpuTexture default_white_srgb_;
     GpuTexture default_white_linear_;

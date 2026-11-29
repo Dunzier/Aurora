@@ -83,6 +83,37 @@ AURORA_TEST(engine_frame_and_resize_require_initialize) {
     engine->shutdown();
 }
 
+AURORA_TEST(msaa_samples_are_validated_and_set_before_initialize) {
+    std::string error;
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    CHECK_STR_EQ(error, "");
+    if (engine == nullptr) {
+        return;
+    }
+
+    // The default sample count is 4, and the setter is CPU-side engine state,
+    // so it works without a device.
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+
+    for (const std::uint32_t invalid : {0u, 3u, 5u, 16u}) {
+        error = "stale";
+        CHECK(engine->set_msaa_samples(invalid, error) == aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+        // A rejected value does not disturb the previous one.
+        CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+    }
+
+    for (const std::uint32_t valid : {8u, 2u, 4u, 1u}) {
+        error = "stale";
+        CHECK(engine->set_msaa_samples(valid, error) == aurora::EngineStatus::Ok);
+        CHECK_STR_EQ(error, "");
+        CHECK_EQ(engine->msaa_samples(), valid);
+    }
+
+    engine->shutdown();
+}
+
 AURORA_TEST(engine_shutdown_is_idempotent) {
     std::string error;
     const auto engine = aurora::Engine::create(error);

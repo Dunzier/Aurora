@@ -30,6 +30,31 @@ Options parse_options(int argc, const char* const* argv) {
             options.environment_supplied = true;
             continue;
         }
+        if (argument == "--msaa") {
+            if (options.msaa_supplied) {
+                options.error = "only one --msaa value may be given";
+                return options;
+            }
+            if (index + 1 >= argc) {
+                options.error = "--msaa requires 1, 2, 4, or 8";
+                return options;
+            }
+            const std::string_view value(argv[++index] == nullptr ? "" : argv[index]);
+            if (value == "1") {
+                options.msaa_samples = 1;
+            } else if (value == "2") {
+                options.msaa_samples = 2;
+            } else if (value == "4") {
+                options.msaa_samples = 4;
+            } else if (value == "8") {
+                options.msaa_samples = 8;
+            } else {
+                options.error = "--msaa requires 1, 2, 4, or 8, got '" + std::string(value) + "'";
+                return options;
+            }
+            options.msaa_supplied = true;
+            continue;
+        }
         if (!argument.empty() && argument.front() == '-') {
             options.error = "unknown option: " + std::string(argument);
             return options;

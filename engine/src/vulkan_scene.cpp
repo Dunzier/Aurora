@@ -150,13 +150,15 @@ VkSamplerMipmapMode mipmap_mode(aurora::asset::MipmapMode mode) {
 
 bool SceneRenderer::create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
                            std::uint32_t queue_family, VkFormat hdr_format, VkFormat depth_format,
-                           const ShadowMap& shadow, std::string& error) {
+                           VkSampleCountFlagBits samples, const ShadowMap& shadow,
+                           std::string& error) {
     physical_device_ = physical_device;
     device_ = device;
     queue_ = queue;
     queue_family_ = queue_family;
     hdr_format_ = hdr_format;
     depth_format_ = depth_format;
+    samples_ = samples;
     shadow_ = shadow;
 
     if (!create_descriptor_layouts(error)) {
@@ -468,8 +470,10 @@ bool SceneRenderer::create_pipelines(std::string& error) {
 
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisampling.rasterizationSamples = samples_;
 
+    // Opaque geometry must match the multisampled depth image's sample count;
+    // the shadow pipelines keep their own single-sample state.
     VkPipelineDepthStencilStateCreateInfo depth_stencil{};
     depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depth_stencil.depthTestEnable = VK_TRUE;
@@ -533,6 +537,15 @@ bool SceneRenderer::create_pipelines(std::string& error) {
         return false;
     }
     return true;
+}
+
+bool SceneRenderer::recreate_pipelines(VkSampleCountFlagBits samples, std::string& error) {
+    if (samples == samples_ && cull_pipeline_ != VK_NULL_HANDLE) {
+        return true;
+    }
+    destroy_pipelines();
+    samples_ = samples;
+    return create_pipelines(error);
 }
 
 void SceneRenderer::destroy_pipelines() noexcept {
@@ -1936,6 +1949,7 @@ void SceneRenderer::destroy(VkDevice device) noexcept {
     shadow_ = ShadowMap{};
     depth_format_ = VK_FORMAT_UNDEFINED;
     hdr_format_ = VK_FORMAT_UNDEFINED;
+    samples_ = VK_SAMPLE_COUNT_1_BIT;
     physical_device_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;

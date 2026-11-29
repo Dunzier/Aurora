@@ -317,6 +317,11 @@ public:
     EngineStatus initialize(const EngineDesc& desc, std::string& error) override;
     EngineStatus render_frame(std::string& error) override;
     EngineStatus resize(WindowSize size, std::string& error) override;
+    EngineStatus set_msaa_samples(std::uint32_t samples, std::string& error) override;
+    [[nodiscard]] std::uint32_t msaa_samples() const noexcept override {
+        return initialized_ ? static_cast<std::uint32_t>(graph_resources_.samples())
+                            : requested_msaa_samples_;
+    }
     [[nodiscard]] const DeviceInfo& device() const noexcept override {
         return device_info_;
     }
@@ -345,6 +350,10 @@ private:
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
     [[nodiscard]] bool recreate_swapchain(std::string& error);
+    // Recreates the swapchain-sized targets at the requested sample count and
+    // rebuilds the pipelines that reference them. The device must be idle and
+    // the swapchain drawable.
+    [[nodiscard]] bool recreate_msaa_targets(VkExtent2D extent, std::string& error);
     // Makes sure a drawable swapchain exists before a frame. Returns nullopt
     // when the frame may proceed, Ok when the surface has no drawable area
     // (the frame pauses), or VulkanError when recreation failed.
@@ -356,6 +365,8 @@ private:
                                             const asset::LoadedScene* scene, float exposure,
                                             float environment_intensity, float environment_rotation,
                                             std::string& error);
+    [[nodiscard]] bool resolve_scene_color(VkCommandBuffer command_buffer, VkExtent2D extent,
+                                           std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
     static_assert(kFramesInFlight == GpuTimingRecorder::kFramesInFlight,
@@ -376,6 +387,7 @@ private:
     std::array<VkFence, kFramesInFlight> in_flight_fences_{};
     std::array<VkCommandBuffer, kFramesInFlight> command_buffers_{};
     std::uint32_t current_frame_ = 0;
+    std::uint32_t requested_msaa_samples_ = 4;
     Swapchain swapchain_;
     WindowSize window_size_{};
     std::optional<WindowSize> pending_resize_;
@@ -501,7 +513,8 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
         return fail_initialize();
     }
-    if (!graph_resources_.create(physical_device_, device_, swapchain_.extent(), error)) {
+    if (!graph_resources_.create(physical_device_, device_, swapchain_.extent(),
+                                 requested_msaa_samples_, error)) {
         return fail_initialize();
     }
     ShadowMap shadow_map;
@@ -514,7 +527,7 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     }
     if (!scene_renderer_.create(physical_device_, device_, queue_, queue_family_,
                                 graph_resources_.hdr_format(), graph_resources_.depth_format(),
-                                shadow_map, error)) {
+                                graph_resources_.samples(), shadow_map, error)) {
         return fail_initialize();
     }
     if (!tone_mapper_.create(device_, swapchain_.format(), graph_resources_.hdr().view, error)) {
@@ -524,7 +537,8 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
         return fail_initialize();
     }
     if (!skybox_renderer_.create(device_, graph_resources_.hdr_format(),
-                                 graph_resources_.depth_format(), error)) {
+                                 graph_resources_.depth_format(), graph_resources_.samples(),
+                                 error)) {
         return fail_initialize();
     }
 
@@ -550,11 +564,32 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
         error = vk_failure("vkDeviceWaitIdle", result);
         return false;
     }
+    // A sample-count change requested while the surface had no drawable area
+    // is applied here, with the swapchain recreation that follows it.
+    const bool samples_change =
+        graph_resources_.samples() != graph_resources_.supported_samples(requested_msaa_samples_);
+
     swapchain_.destroy(device_);
     if (!swapchain_.create(physical_device_, device_, surface_.handle(), window_size_, error)) {
         return false;
     }
+    if (samples_change) {
+        return recreate_msaa_targets(swapchain_.extent(), error);
+    }
     if (!graph_resources_.recreate_swapchain(device_, swapchain_.extent(), error)) {
+        return false;
+    }
+    return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view, error);
+}
+
+bool VulkanEngine::recreate_msaa_targets(VkExtent2D extent, std::string& error) {
+    if (!graph_resources_.recreate_targets(device_, extent, requested_msaa_samples_, error)) {
+        return false;
+    }
+    if (!scene_renderer_.recreate_pipelines(graph_resources_.samples(), error)) {
+        return false;
+    }
+    if (!skybox_renderer_.recreate_pipeline(graph_resources_.samples(), error)) {
         return false;
     }
     return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view, error);
@@ -604,9 +639,14 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     constexpr VkPipelineStageFlags2 kFragmentStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
     constexpr VkAccessFlags2 kSampledAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
     constexpr std::uint32_t kSwapchainImage = 0;
-    constexpr std::uint32_t kHdrImage = 1;
-    constexpr std::uint32_t kDepthImage = 2;
-    constexpr std::uint32_t kShadowImage = 3;
+    // Declared image order: swapchain, HDR, the multisampled scene colour
+    // (only while multisampling), depth, and the optional shadow map.
+    const bool multisampled = graph_resources_.multisampled();
+    std::uint32_t next_image = 1;
+    const std::uint32_t kHdrImage = next_image++;
+    const std::uint32_t kSceneColorImage = multisampled ? next_image++ : kHdrImage;
+    const std::uint32_t kDepthImage = next_image++;
+    const std::uint32_t kShadowImage = next_image++;
 
     GraphImage swapchain_image;
     swapchain_image.image = swapchain_.images()[image_index];
@@ -650,7 +690,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         hdr_desc.name = "hdr_color";
         hdr_desc.format = graph_resources_.hdr_format();
         hdr_desc.extent = extent;
-        hdr_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        hdr_desc.usage = GraphResourcePool::hdr_usage(graph_resources_.samples());
         hdr_desc.initial_layout = graph_resources_.hdr().layout;
         if (graph_resources_.hdr_written()) {
             // The previous frame's tone-mapping pass left the target readable.
@@ -658,6 +698,23 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
             hdr_desc.initial_access = kSampledAccess;
         }
         image_descs.push_back(hdr_desc);
+
+        if (multisampled) {
+            images.push_back(graph_resources_.scene_color());
+            ImageDesc scene_color_desc;
+            scene_color_desc.name = "scene_color";
+            scene_color_desc.format = graph_resources_.hdr_format();
+            scene_color_desc.extent = extent;
+            scene_color_desc.usage =
+                GraphResourcePool::scene_color_usage(graph_resources_.samples());
+            scene_color_desc.initial_layout = graph_resources_.scene_color().layout;
+            if (graph_resources_.scene_color_written()) {
+                // The previous frame's resolve pass read the image last.
+                scene_color_desc.initial_stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                scene_color_desc.initial_access = VK_ACCESS_2_TRANSFER_READ_BIT;
+            }
+            image_descs.push_back(scene_color_desc);
+        }
 
         images.push_back(graph_resources_.depth());
         ImageDesc depth_desc;
@@ -703,10 +760,10 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     clear_attachment.store = VK_ATTACHMENT_STORE_OP_STORE;
     clear_attachment.clear_value = clear;
 
-    // The HDR target is cleared to the scene background colour; the scene
-    // draws over it and tone mapping resolves the frame to the swapchain.
+    // The scene colour target is cleared to the scene background colour; the
+    // scene draws over it and tone mapping resolves the frame to the swapchain.
     GraphAttachment hdr_attachment = clear_attachment;
-    hdr_attachment.image_index = kHdrImage;
+    hdr_attachment.image_index = kSceneColorImage;
     // A skybox pass clears and paints the Skybox first, so the opaque pass
     // loads it instead of clearing it away.
     GraphAttachment opaque_hdr_attachment = hdr_attachment;
@@ -743,8 +800,8 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     if (skybox) {
         PassDesc skybox_desc;
         skybox_desc.name = "skybox";
-        skybox_desc.writes.push_back(
-            {kHdrImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        skybox_desc.writes.push_back({kSceneColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                      kColorStage, kColorAccess});
         // The depth clear and depth test are internal to the skybox pass; the
         // opaque pass clears depth again for its own draws.
         skybox_desc.writes.push_back(
@@ -778,8 +835,8 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
             pass_desc.reads.push_back({kShadowImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                        kFragmentStage, kSampledAccess});
         }
-        pass_desc.writes.push_back(
-            {kHdrImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        pass_desc.writes.push_back({kSceneColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                    kColorStage, kColorAccess});
         pass_desc.writes.push_back(
             {kDepthImage, graph_resources_.depth_layout(), kDepthStage, kDepthAccess});
 
@@ -804,6 +861,25 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     }
     pass_descs.push_back(std::move(pass_desc));
     graph_passes.push_back(std::move(pass));
+
+    if (draws_scene && multisampled) {
+        // The resolve produces the single-sample image that tone mapping reads.
+        PassDesc resolve_desc;
+        resolve_desc.name = "resolve";
+        resolve_desc.reads.push_back({kSceneColorImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_ACCESS_2_TRANSFER_READ_BIT});
+        resolve_desc.writes.push_back({kHdrImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                       VK_ACCESS_2_TRANSFER_WRITE_BIT});
+        GraphPass resolve_pass;
+        resolve_pass.record = [this, extent](VkCommandBuffer command_buffer,
+                                             std::string& record_error) {
+            return resolve_scene_color(command_buffer, extent, record_error);
+        };
+        pass_descs.push_back(std::move(resolve_desc));
+        graph_passes.push_back(std::move(resolve_pass));
+    }
 
     if (draws_scene) {
         PassDesc tonemap_desc;
@@ -835,6 +911,9 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     }
     if (draws_scene) {
         graph_resources_.record_hdr_use(images[kHdrImage].layout);
+        if (multisampled) {
+            graph_resources_.record_scene_color_use(images[kSceneColorImage].layout);
+        }
         graph_resources_.record_depth_use(images[kDepthImage].layout);
         if (shadows) {
             graph_resources_.record_shadow_use(images[kShadowImage].layout);
@@ -866,6 +945,24 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     return true;
 }
 
+bool VulkanEngine::resolve_scene_color(VkCommandBuffer command_buffer, VkExtent2D extent,
+                                       std::string& error) {
+    const GraphImage& source = graph_resources_.scene_color();
+    const GraphImage& target = graph_resources_.hdr();
+    if (command_buffer == VK_NULL_HANDLE || source.image == VK_NULL_HANDLE ||
+        target.image == VK_NULL_HANDLE) {
+        error = "the multisample resolve requires a command buffer and both colour images";
+        return false;
+    }
+    VkImageResolve region{};
+    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.extent = {extent.width, extent.height, 1};
+    vkCmdResolveImage(command_buffer, source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    return true;
+}
+
 EngineStatus VulkanEngine::render_frame(std::string& error) {
     error.clear();
     if (!initialized_) {
@@ -873,6 +970,38 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         return EngineStatus::NotInitialized;
     }
     return render_impl(0, nullptr, 1.0F, 1.0F, 0.0F, error);
+}
+
+EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& error) {
+    error.clear();
+    if (samples != 1 && samples != 2 && samples != 4 && samples != 8) {
+        error = "the sample count must be 1, 2, 4, or 8";
+        return EngineStatus::InvalidArgument;
+    }
+    requested_msaa_samples_ = samples;
+    if (!initialized_) {
+        return EngineStatus::Ok;
+    }
+    // The clamp happens after the device is known, so a request already at the
+    // active count needs no recreation.
+    if (graph_resources_.supported_samples(samples) == graph_resources_.samples()) {
+        return EngineStatus::Ok;
+    }
+    // Without a drawable surface there is no frame to prepare; the change is
+    // applied with the next swapchain recreation.
+    if (minimized_ || swapchain_.handle() == VK_NULL_HANDLE ||
+        !surface_has_drawable_area(physical_device_, surface_.handle(), window_size_)) {
+        return EngineStatus::Ok;
+    }
+    const VkResult result = vkDeviceWaitIdle(device_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkDeviceWaitIdle", result);
+        return EngineStatus::VulkanError;
+    }
+    if (!recreate_msaa_targets(swapchain_.extent(), error)) {
+        return EngineStatus::VulkanError;
+    }
+    return EngineStatus::Ok;
 }
 
 EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,

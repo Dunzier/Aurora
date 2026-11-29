@@ -83,6 +83,7 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
 
     const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
     CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
 
     const std::filesystem::path asset =
         std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb";
@@ -102,11 +103,12 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
     const aurora::GpuTiming& scene_timing = engine->gpu_timing();
     CHECK(scene_timing.available);
     CHECK(scene_timing.total_milliseconds >= 0.0);
-    CHECK_EQ(scene_timing.passes.size(), std::size_t{3});
-    if (scene_timing.passes.size() == 3) {
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{4});
+    if (scene_timing.passes.size() == 4) {
         CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
-        CHECK_STR_EQ(scene_timing.passes[2].name, "tonemap");
+        CHECK_STR_EQ(scene_timing.passes[2].name, "resolve");
+        CHECK_STR_EQ(scene_timing.passes[3].name, "tonemap");
     }
 
     Display* display = XOpenDisplay(nullptr);
@@ -129,6 +131,57 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
 
     engine->shutdown();
     CHECK(engine->meshes(scene).empty());
+    window->close();
+}
+
+AURORA_TEST(engine_changes_the_msaa_sample_count_on_an_x11_window) {
+    std::string error;
+    const auto window =
+        aurora::Window::create({.title = "Aurora X11 MSAA test", .size = {320, 240}}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // Turning multisampling off recreates the targets and pipelines before the
+    // next frame and keeps presenting the scene.
+    error.clear();
+    CHECK(engine->set_msaa_samples(1, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{1});
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // A higher count is clamped to what the device supports and still renders.
+    error.clear();
+    CHECK(engine->set_msaa_samples(8, error) == aurora::EngineStatus::Ok);
+    const std::uint32_t active = engine->msaa_samples();
+    // The device's 4x support is established above, so eight samples clamps
+    // to four or stays at eight.
+    CHECK(active == 4 || active == 8);
+    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+
+    engine->shutdown();
     window->close();
 }
 
@@ -177,15 +230,16 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_an_x11_window) {
     }
 
     // The Environment adds the skybox pass between shadow and opaque, and the
-    // GPU timing snapshot reports it there.
+    // resolved scene path keeps the resolve pass before tone mapping.
     const aurora::GpuTiming& environment_timing = engine->gpu_timing();
     CHECK(environment_timing.available);
-    CHECK_EQ(environment_timing.passes.size(), std::size_t{4});
-    if (environment_timing.passes.size() == 4) {
+    CHECK_EQ(environment_timing.passes.size(), std::size_t{5});
+    if (environment_timing.passes.size() == 5) {
         CHECK_STR_EQ(environment_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(environment_timing.passes[1].name, "skybox");
         CHECK_STR_EQ(environment_timing.passes[2].name, "opaque");
-        CHECK_STR_EQ(environment_timing.passes[3].name, "tonemap");
+        CHECK_STR_EQ(environment_timing.passes[3].name, "resolve");
+        CHECK_STR_EQ(environment_timing.passes[4].name, "tonemap");
     }
 
     Display* display = XOpenDisplay(nullptr);

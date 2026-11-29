@@ -122,6 +122,20 @@ std::string_view to_string(DeviceType type) noexcept {
     return "unknown device type";
 }
 
+EngineStatus Engine::set_msaa_samples(std::uint32_t samples, std::string& error) {
+    error.clear();
+    if (samples != 1 && samples != 2 && samples != 4 && samples != 8) {
+        error = "the sample count must be 1, 2, 4, or 8";
+        return EngineStatus::InvalidArgument;
+    }
+    error = "this engine backend cannot change the sample count";
+    return EngineStatus::UnsupportedPlatform;
+}
+
+std::uint32_t Engine::msaa_samples() const noexcept {
+    return 1;
+}
+
 Engine::Engine() : scenes_(std::make_unique<detail::SceneStore>()) {}
 
 Engine::~Engine() = default;

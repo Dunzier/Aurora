@@ -143,6 +143,7 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
 
     const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
     CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
 
     const std::filesystem::path asset =
         std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb";
@@ -163,16 +164,17 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
     }
 
     // A synthesized key light makes the imported scene shadow-casting, and the
-    // scene path renders through the HDR target, so its frames carry the
-    // stable shadow, opaque, and tonemap passes.
+    // multisampled scene path resolves into the HDR target, so its frames
+    // carry the stable shadow, opaque, resolve, and tonemap passes.
     const aurora::GpuTiming& scene_timing = engine->gpu_timing();
     CHECK(scene_timing.available);
     CHECK(scene_timing.total_milliseconds >= 0.0);
-    CHECK_EQ(scene_timing.passes.size(), std::size_t{3});
-    if (scene_timing.passes.size() == 3) {
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{4});
+    if (scene_timing.passes.size() == 4) {
         CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
-        CHECK_STR_EQ(scene_timing.passes[2].name, "tonemap");
+        CHECK_STR_EQ(scene_timing.passes[2].name, "resolve");
+        CHECK_STR_EQ(scene_timing.passes[3].name, "tonemap");
     }
 
     const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 500, 400);
@@ -189,6 +191,137 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
 
     engine->shutdown();
     CHECK(engine->meshes(scene).empty());
+    window->close();
+}
+
+AURORA_TEST(engine_renders_scene_frames_with_the_requested_msaa_sample_count) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora MSAA count test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb";
+
+    // One sample is the pre-MSAA path: the scene renders directly into the HDR
+    // image, so the frame plan has no resolve pass.
+    CHECK(engine->set_msaa_samples(1, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{1});
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{1});
+
+    aurora::SceneHandle single_sample_scene;
+    CHECK(engine->load_scene(asset.string(), single_sample_scene, error) ==
+          aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(single_sample_scene, error) == aurora::EngineStatus::Ok);
+    }
+    const aurora::GpuTiming& single_sample_timing = engine->gpu_timing();
+    CHECK(single_sample_timing.available);
+    CHECK_EQ(single_sample_timing.passes.size(), std::size_t{3});
+    if (single_sample_timing.passes.size() == 3) {
+        CHECK_STR_EQ(single_sample_timing.passes[0].name, "shadow");
+        CHECK_STR_EQ(single_sample_timing.passes[1].name, "opaque");
+        CHECK_STR_EQ(single_sample_timing.passes[2].name, "tonemap");
+    }
+    engine->shutdown();
+
+    // Four samples, the default, renders into multisampled colour and depth and
+    // resolves into the HDR image before tone mapping.
+    error.clear();
+    CHECK(engine->set_msaa_samples(4, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+
+    aurora::SceneHandle multisample_scene;
+    CHECK(engine->load_scene(asset.string(), multisample_scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(multisample_scene, error) == aurora::EngineStatus::Ok);
+    }
+    const aurora::GpuTiming& multisample_timing = engine->gpu_timing();
+    CHECK(multisample_timing.available);
+    CHECK_EQ(multisample_timing.passes.size(), std::size_t{4});
+    if (multisample_timing.passes.size() == 4) {
+        CHECK_STR_EQ(multisample_timing.passes[0].name, "shadow");
+        CHECK_STR_EQ(multisample_timing.passes[1].name, "opaque");
+        CHECK_STR_EQ(multisample_timing.passes[2].name, "resolve");
+        CHECK_STR_EQ(multisample_timing.passes[3].name, "tonemap");
+    }
+
+    engine->shutdown();
+    window->close();
+}
+
+AURORA_TEST(engine_changes_the_msaa_sample_count_while_initialized) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora MSAA change test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{4});
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // Turning multisampling off recreates the HDR target before the next frame
+    // and keeps presenting the scene.
+    error.clear();
+    CHECK(engine->set_msaa_samples(1, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_EQ(engine->msaa_samples(), std::uint32_t{1});
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // The recreated target follows the swapchain through the next resize.
+    const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 400, 300);
+    CHECK(resized.width > 0 && resized.height > 0);
+    CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // A higher count is clamped to what the device supports and still renders.
+    error.clear();
+    CHECK(engine->set_msaa_samples(8, error) == aurora::EngineStatus::Ok);
+    const std::uint32_t active = engine->msaa_samples();
+    // The device's 4x support is established above, so eight samples clamps
+    // to four or stays at eight.
+    CHECK(active == 4 || active == 8);
+    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+
+    engine->shutdown();
     window->close();
 }
 
@@ -237,15 +370,16 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     }
 
     // The Environment adds the skybox pass between shadow and opaque, and the
-    // GPU timing snapshot reports it there.
+    // resolved scene path keeps the resolve pass before tone mapping.
     const aurora::GpuTiming& environment_timing = engine->gpu_timing();
     CHECK(environment_timing.available);
-    CHECK_EQ(environment_timing.passes.size(), std::size_t{4});
-    if (environment_timing.passes.size() == 4) {
+    CHECK_EQ(environment_timing.passes.size(), std::size_t{5});
+    if (environment_timing.passes.size() == 5) {
         CHECK_STR_EQ(environment_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(environment_timing.passes[1].name, "skybox");
         CHECK_STR_EQ(environment_timing.passes[2].name, "opaque");
-        CHECK_STR_EQ(environment_timing.passes[3].name, "tonemap");
+        CHECK_STR_EQ(environment_timing.passes[3].name, "resolve");
+        CHECK_STR_EQ(environment_timing.passes[4].name, "tonemap");
     }
 
     // Captures the background above the centred red quad once the compositor
@@ -464,6 +598,9 @@ AURORA_TEST(engine_exposure_changes_the_presented_image_on_a_win32_window) {
                 }
                 settled = red;
             }
+            // Keep the window's message queue drained so DWM keeps compositing
+            // its presented content while the test polls.
+            static_cast<void>(window->pump_events());
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         return std::nullopt;

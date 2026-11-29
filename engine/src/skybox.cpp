@@ -23,7 +23,7 @@ static_assert(sizeof(SkyboxPushConstants) == 96,
 }  // namespace
 
 bool SkyboxRenderer::create(VkDevice device, VkFormat color_format, VkFormat depth_format,
-                            std::string& error) {
+                            VkSampleCountFlagBits samples, std::string& error) {
     destroy(device);
     if (device == VK_NULL_HANDLE || color_format == VK_FORMAT_UNDEFINED ||
         depth_format == VK_FORMAT_UNDEFINED) {
@@ -33,6 +33,7 @@ bool SkyboxRenderer::create(VkDevice device, VkFormat color_format, VkFormat dep
     device_ = device;
     color_format_ = color_format;
     depth_format_ = depth_format;
+    samples_ = samples;
 
     VkSamplerCreateInfo sampler_info{};
     sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -170,7 +171,7 @@ bool SkyboxRenderer::create_pipeline(std::string& error) {
 
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    multisampling.rasterizationSamples = samples_;
 
     // A Skybox fragment sits at the far plane and passes the cleared depth
     // test; depth writes stay off. The later opaque pass draws geometry over
@@ -286,6 +287,15 @@ bool SkyboxRenderer::render(VkCommandBuffer command_buffer, std::uint32_t frame_
     return true;
 }
 
+bool SkyboxRenderer::recreate_pipeline(VkSampleCountFlagBits samples, std::string& error) {
+    if (samples == samples_ && pipeline_ != VK_NULL_HANDLE) {
+        return true;
+    }
+    destroy_pipeline();
+    samples_ = samples;
+    return create_pipeline(error);
+}
+
 void SkyboxRenderer::destroy_pipeline() noexcept {
     if (device_ != VK_NULL_HANDLE && pipeline_ != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, pipeline_, nullptr);
@@ -317,6 +327,7 @@ void SkyboxRenderer::destroy(VkDevice device) noexcept {
     sampler_ = VK_NULL_HANDLE;
     color_format_ = VK_FORMAT_UNDEFINED;
     depth_format_ = VK_FORMAT_UNDEFINED;
+    samples_ = VK_SAMPLE_COUNT_1_BIT;
     device_ = VK_NULL_HANDLE;
 }
 

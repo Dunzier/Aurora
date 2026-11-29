@@ -502,7 +502,13 @@ try {
         Write-Output "The bundled showcase passed with no arguments"
     }
     else {
-        [void](Invoke-ViewerRun -ViewerArguments @($Scene, "--environment", "none") `
+        # The solid acceptance runs at one sample, the pre-MSAA path; the other
+        # modes run the default 4x, so both counts are validated end to end.
+        $viewerArguments = @($Scene, "--environment", "none")
+        if ($Mode -eq "solid") {
+            $viewerArguments += @("--msaa", "1")
+        }
+        [void](Invoke-ViewerRun -ViewerArguments $viewerArguments `
             -SceneMode $Mode -RunDirectory $runDirectory)
     }
 }

@@ -64,7 +64,8 @@ bool apply_scene_settings(Engine& engine, SceneHandle scene, const SceneSettings
 
 int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
         std::string_view scene_path, std::string_view environment_path,
-        const SceneSettings& settings, std::string_view window_title, Logger& logger, Clock clock) {
+        const SceneSettings& settings, std::uint32_t msaa_samples, std::string_view window_title,
+        Logger& logger, Clock clock) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -88,6 +89,12 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
         window->close();
         return 1;
     };
+
+    // The sample count is engine state, so it is applied before the engine
+    // creates its targets and pipelines.
+    if (engine->set_msaa_samples(msaa_samples, error) != EngineStatus::Ok) {
+        return fail("failed to set the MSAA sample count: " + error);
+    }
 
     const EngineDesc desc{.window = window->native_handle(), .size = window->size()};
     if (engine->initialize(desc, error) != EngineStatus::Ok) {

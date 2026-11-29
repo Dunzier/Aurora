@@ -126,10 +126,11 @@ struct PassQueryRange {
                                        std::span<GraphImage> images, VkExtent2D extent,
                                        std::string& error, const PassQueryRange* queries = nullptr);
 
-// Owns the frame graph's persistent images: the swapchain-sized HDR colour
-// target and depth image, recreated on resize, and the fixed-size four-layer
-// shadow map. All keep their layouts across frames. The device must be idle
-// before destroy or recreate.
+// Owns the frame graph's persistent images: the swapchain-sized scene colour
+// target (multisampled when the engine multisamples), the single-sample HDR
+// image tone mapping samples, the matching depth image, and the fixed-size
+// four-layer shadow map. All keep their layouts across frames. The device must
+// be idle before destroy or recreate.
 class GraphResourcePool {
 public:
     GraphResourcePool() = default;
@@ -137,27 +138,79 @@ public:
     GraphResourcePool& operator=(const GraphResourcePool&) = delete;
     ~GraphResourcePool() = default;
 
+    // Creates the swapchain-sized targets at the highest supported sample
+    // count at or below `requested_samples`, then the shadow map.
     [[nodiscard]] bool create(VkPhysicalDevice physical_device, VkDevice device, VkExtent2D extent,
-                              std::string& error);
+                              std::uint32_t requested_samples, std::string& error);
+    // Recreates the swapchain-sized targets at the current sample count.
     [[nodiscard]] bool recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error);
+    // Recreates the swapchain-sized targets at a new sample count. `samples()`
+    // reports the supported count actually used.
+    [[nodiscard]] bool recreate_targets(VkDevice device, VkExtent2D extent,
+                                        std::uint32_t requested_samples, std::string& error);
     void destroy(VkDevice device) noexcept;
 
-    // The scene pass renders linear radiance into the 16-bit float target and
-    // the tone-mapping pass samples it.
-    [[nodiscard]] static constexpr VkFormat hdr_format() noexcept {
-        return VK_FORMAT_R16G16B16A16_SFLOAT;
+    // The highest sample count at or below `requested_samples` that both the
+    // colour and depth formats support for this device.
+    [[nodiscard]] VkSampleCountFlagBits
+    supported_samples(std::uint32_t requested_samples) const noexcept;
+
+    // How many samples the swapchain-sized targets carry.
+    [[nodiscard]] VkSampleCountFlagBits samples() const noexcept {
+        return samples_;
+    }
+    [[nodiscard]] bool multisampled() const noexcept {
+        return samples_ != VK_SAMPLE_COUNT_1_BIT;
+    }
+
+    // The image the Skybox and opaque passes render into, and the single-sample
+    // HDR image the tone-mapping pass samples. They are the same image when
+    // multisampling is off.
+    [[nodiscard]] const GraphImage& scene_color() const noexcept {
+        return multisampled() ? scene_color_ : hdr_;
     }
     [[nodiscard]] const GraphImage& hdr() const noexcept {
         return hdr_;
+    }
+    [[nodiscard]] bool scene_color_written() const noexcept {
+        return multisampled() ? scene_color_written_ : hdr_written_;
     }
     [[nodiscard]] bool hdr_written() const noexcept {
         return hdr_written_;
     }
 
-    // Records that a frame used the HDR target and left it in `layout`.
+    // Record that a frame used the scene colour or HDR image and left it in
+    // `layout`.
+    void record_scene_color_use(VkImageLayout layout) noexcept {
+        scene_color_.layout = layout;
+        scene_color_written_ = true;
+    }
     void record_hdr_use(VkImageLayout layout) noexcept {
         hdr_.layout = layout;
         hdr_written_ = true;
+    }
+
+    [[nodiscard]] static constexpr VkFormat hdr_format() noexcept {
+        return VK_FORMAT_R16G16B16A16_SFLOAT;
+    }
+
+    // The usages the two colour images are created with at a sample count: the
+    // scene colour image is read by the resolve pass while multisampling, and
+    // the HDR image is its resolve destination.
+    [[nodiscard]] static constexpr VkImageUsageFlags
+    scene_color_usage(VkSampleCountFlagBits samples) noexcept {
+        if (samples == VK_SAMPLE_COUNT_1_BIT) {
+            return VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
+        return VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
+    [[nodiscard]] static constexpr VkImageUsageFlags
+    hdr_usage(VkSampleCountFlagBits samples) noexcept {
+        VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (samples != VK_SAMPLE_COUNT_1_BIT) {
+            usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
+        return usage;
     }
 
     [[nodiscard]] VkFormat depth_format() const noexcept {
@@ -207,14 +260,26 @@ public:
     }
 
 private:
-    [[nodiscard]] bool create_hdr(VkDevice device, VkExtent2D extent, std::string& error);
-    void destroy_hdr(VkDevice device) noexcept;
+    [[nodiscard]] bool choose_depth_format(std::string& error);
+    [[nodiscard]] bool create_targets(VkDevice device, VkExtent2D extent, std::string& error);
+    void destroy_targets(VkDevice device) noexcept;
+    [[nodiscard]] bool create_color_target(VkDevice device, VkExtent2D extent,
+                                           const char* description, VkFormat format,
+                                           VkSampleCountFlagBits samples, VkImageUsageFlags usage,
+                                           GraphImage& image, VkDeviceMemory& memory,
+                                           std::string& error);
+    void destroy_color_target(VkDevice device, GraphImage& image, VkDeviceMemory& memory) noexcept;
     [[nodiscard]] bool create_depth(VkDevice device, VkExtent2D extent, std::string& error);
     void destroy_depth(VkDevice device) noexcept;
     [[nodiscard]] bool create_shadow(VkDevice device, std::string& error);
     void destroy_shadow(VkDevice device) noexcept;
 
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
+    VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
+    GraphImage scene_color_{};
+    VkDeviceMemory scene_color_memory_ = VK_NULL_HANDLE;
+    bool scene_color_written_ = false;
+
     GraphImage hdr_{};
     VkDeviceMemory hdr_memory_ = VK_NULL_HANDLE;
     bool hdr_written_ = false;

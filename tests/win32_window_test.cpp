@@ -122,7 +122,7 @@ AURORA_TEST(viewer_returns_zero_after_a_real_window_closes) {
         [](std::string& error) { return aurora::Engine::create(error); },
         (std::filesystem::path(AURORA_ASSETS_DIR) / "BoxTextured/glTF-Binary/BoxTextured.glb")
             .string(),
-        std::string_view{}, aurora::viewer::SceneSettings{}, "Aurora viewer test", logger);
+        std::string_view{}, aurora::viewer::SceneSettings{}, 4, "Aurora viewer test", logger);
 
     CHECK_EQ(exit_code, 0);
     CHECK(output.str().find("Vulkan device: ") != std::string::npos);

@@ -13,13 +13,13 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
-- **Complete a ticket**: after the full checks, commit and push, then follow **Close** with the verification evidence; the comment names the commit and what passed. An open ticket whose comments already report an implementing commit on main is complete: verify that commit against the exit criteria, then close the ticket; reimplement only when verification finds a gap.
+- **Complete a ticket**: after the full checks, commit and push, then follow **Close** with the verification evidence for every exit criterion; the comment names the commit and, for each criterion, the test or command that proves it. An open ticket whose comments already report an implementing commit on main is complete: verify that commit against the exit criteria, then close the ticket; reimplement only when verification finds a gap.
 
 ## Ticket granularity
 
 Work one ticket per run. A milestone, epic, or any issue with sub-issues is a **map**, not an implementation ticket: its body describes the outcome, and each sub-issue is a ticket.
 
-- **Before coding**, fetch the issue's sub-issues (`gh api --paginate repos/Dunzier/Aurora/issues/<n>/sub_issues --jq '.[].number'`). If there are open sub-issues, do not implement the parent. Ask which single child to do unless the user already named one.
+- **Before coding**, fetch the issue's sub-issues (`gh api --paginate repos/Dunzier/Aurora/issues/<n>/sub_issues --jq '.[].number'`). If there are open sub-issues, do not implement the parent. Ask which single child to do unless the user already named one. Map each exit criterion to the test or command that proves it; add a missing proving test to the plan.
 - **Claim** that one child by assigning it to yourself (`gh issue edit <n> --add-assignee @me`) as the first write. Do not assign the parent.
 - **Implement, verify, commit, and close only that child**, following **Complete a ticket**. Leave the parent open.
 - **Close the parent** only when every sub-issue is closed; then comment with the milestone summary and close it.

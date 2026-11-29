@@ -6,6 +6,13 @@ each other's work: half-written test files break the shared build, edits to
 shared files land in the wrong commit, and two Ninja builds race in the same
 `build/` directory.
 
+## Freeze the checkout for a review
+
+A review sub-agent is a reader. Commit or stash the finished work before the
+review starts, and do not edit until it returns. A reviewer that sees files
+change mid-read either excludes them or reviews a state no commit ever had;
+address its findings in a follow-up commit.
+
 ## Start a worktree
 
 ```sh

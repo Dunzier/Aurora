@@ -211,6 +211,7 @@ target_link_libraries(aurora-smoke PRIVATE aurora_smoke_app aurora_project_optio
 if(BUILD_TESTING)
     add_executable(aurora_tests
         tests/engine_test.cpp
+        tests/frame_failure_test.cpp
         tests/frame_graph_test.cpp
         tests/gltf_test.cpp
         tests/gpu_timing_test.cpp

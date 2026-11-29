@@ -14,6 +14,7 @@
 
 #include "asset/loader.hpp"
 #include "bloom.hpp"
+#include "frame_failure.hpp"
 #include "frame_graph.hpp"
 #include "ibl.hpp"
 #include "skybox.hpp"
@@ -361,12 +362,10 @@ private:
 
     EngineStatus initialize_vulkan(const EngineDesc& desc, std::string& error);
     EngineStatus fail_initialize();
-    // Records the first failure that stops rendering. A failed submit or
-    // recording can leave a fence unsignaled and a semaphore signaled, so
-    // retrying could hang; later render calls return that error until shutdown.
-    // Already-latched failures are left untouched so the message never grows.
-    void latch_render_failure(const std::string& error);
-    // Latches a failed frame and returns the status unchanged.
+    // Records a failed frame once and returns the status unchanged. A failed
+    // submit or recording can leave a fence unsignaled and a semaphore
+    // signaled, so retrying could hang; later render calls return the first
+    // error verbatim until shutdown.
     EngineStatus finish_render(EngineStatus status, std::string& error);
     // Makes the device idle before resources are destroyed or recreated.
     // Returns false with a descriptive error when the wait fails.
@@ -396,8 +395,7 @@ private:
                   "the skybox keeps one descriptor set per frame in flight");
 
     bool initialized_ = false;
-    bool render_failed_ = false;
-    std::string render_failure_;
+    FrameFailure frame_failure_;
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
     VkInstance instance_ = VK_NULL_HANDLE;
     VulkanSurface surface_;
@@ -580,8 +578,7 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     device_info_.device_id = candidate.properties.deviceID;
     minimized_ = false;
     bloom_written_ = false;
-    render_failed_ = false;
-    render_failure_.clear();
+    frame_failure_.clear();
     initialized_ = true;
     return EngineStatus::Ok;
 }
@@ -591,17 +588,9 @@ EngineStatus VulkanEngine::fail_initialize() {
     return EngineStatus::VulkanError;
 }
 
-void VulkanEngine::latch_render_failure(const std::string& error) {
-    if (render_failed_) {
-        return;
-    }
-    render_failed_ = true;
-    render_failure_ = error.empty() ? "a Vulkan failure stopped rendering" : error;
-}
-
 EngineStatus VulkanEngine::finish_render(EngineStatus status, std::string& error) {
     if (status == EngineStatus::VulkanError) {
-        latch_render_failure(error);
+        frame_failure_.record(error);
     }
     return status;
 }
@@ -1110,11 +1099,11 @@ EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& 
         return EngineStatus::Ok;
     }
     if (!wait_idle("recreating the scene targets", error)) {
-        latch_render_failure(error);
+        frame_failure_.record(error);
         return EngineStatus::VulkanError;
     }
     if (!recreate_msaa_targets(swapchain_.extent(), error)) {
-        latch_render_failure(error);
+        frame_failure_.record(error);
         return EngineStatus::VulkanError;
     }
     return EngineStatus::Ok;
@@ -1122,11 +1111,11 @@ EngineStatus VulkanEngine::set_msaa_samples(std::uint32_t samples, std::string& 
 
 EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
                                        const SceneRenderSettings& settings, std::string& error) {
-    if (render_failed_) {
+    if (frame_failure_.failed()) {
         // A failed frame can leave fences and semaphores in a state that would
         // hang the next submit. Return the original failure until the host
         // shuts down and initializes the engine again.
-        error = render_failure_;
+        error = frame_failure_.message();
         return EngineStatus::VulkanError;
     }
     if (minimized_) {
@@ -1353,8 +1342,7 @@ void VulkanEngine::shutdown_impl() noexcept {
         instance_ = VK_NULL_HANDLE;
     }
     device_info_ = DeviceInfo{};
-    render_failed_ = false;
-    render_failure_.clear();
+    frame_failure_.clear();
     initialized_ = false;
 }
 

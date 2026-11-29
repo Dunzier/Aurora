@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Dunzier/Aurora/security/advisories/new
+    about: Report security problems privately; please do not open a public issue.
+  - name: Code of conduct concern
+    url: https://github.com/Dunzier
+    about: Contact the maintainer about unacceptable behavior.

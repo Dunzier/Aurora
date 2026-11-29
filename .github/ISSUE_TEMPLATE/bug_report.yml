@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a rendering problem, crash, or build failure
+title: "[Bug]: "
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please search the existing issues first. Security problems should use the private advisory link on the new-issue page, not this form.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you saw.
+      placeholder: The Viewer renders a black frame after loading my scene.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: Describe the correct behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can it be reproduced?
+      description: Include the command line, the scene file or a link to it, and the smallest sequence that shows the problem.
+      placeholder: |
+        ./build/windows-msvc-debug/aurora-viewer.exe scene.glb --environment none
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Aurora version or commit
+      description: The output of `aurora-viewer --version`, or the commit you built.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 10/11 (MSVC)
+        - Linux/X11
+        - Linux/X11 under WSLg
+        - Other (describe below)
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: The device and driver the Viewer logged, or the output of `vulkaninfo --summary`.
+      placeholder: NVIDIA GeForce GTX 1060 3GB, driver 582.78 (Vulkan 1.4.312)
+  - type: dropdown
+    id: build
+    attributes:
+      label: Build
+      options:
+        - windows-msvc-debug
+        - windows-msvc-release
+        - linux-gcc-debug
+        - linux-gcc-release
+        - Other (describe below)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and validation output
+      description: Paste the Viewer output, and any Vulkan validation errors, from both output streams if you have them.
+      render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Screenshots, related issues, or other context.

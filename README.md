@@ -1,8 +1,57 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. It owns a retained scene of nodes, meshes, materials, textures, lights, and cameras, and shades glTF 2.0.1 assets with the core metallic-roughness PBR model under directional lights and image-based light from HDR environments, with a depth buffer and hand-written PNG, baseline JPEG, and Radiance HDR decoders. On Windows and Linux/X11 (including WSLg) the Viewer loads the bundled IBL Showcase and CC0 Environment by default, renders it in a window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
+Aurora is a real-time Vulkan 1.3 rendering engine in C++20, shipped as a library with a thin reference Viewer, that loads glTF 2.0 assets and shades them with metallic-roughness PBR, image-based lighting, and cascaded shadows under HDR tone mapping.
 
-The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), milestone briefs in [docs/milestones/](docs/milestones/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)). Committed sample assets and test fixtures are attributed in [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) and [tests/fixtures/ATTRIBUTION.md](tests/fixtures/ATTRIBUTION.md).
+![Aurora rendering the bundled IBL Showcase](docs/images/showcase.png)
+
+## Features
+
+- **Vulkan 1.3 renderer** on Windows and Linux/X11 (including WSLg), with no third-party libraries — only the OS, the Vulkan loader, and the toolchain ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
+- **glTF 2.0.1 import** from GLB or `.gltf` with sidecar resources or base64 data URIs: node hierarchies, sparse accessors, metallic-roughness materials and their textures, alpha masking, cameras, and lights.
+- **Hand-written decoders** for PNG, baseline JPEG, and Radiance HDR, so textures and Environments need no image library.
+- **Metallic-roughness PBR** under directional lights with cascaded shadow maps and a synthesized key light.
+- **Image-based lighting** from runtime-prefiltered Radiance `.hdr` Environments: Skybox, irradiance, and prefiltered specular maps with the split-sum approximation, with material occlusion scaling the indirect light.
+- **HDR pipeline** that renders into a 16-bit float target and resolves through exposure and ACES tone mapping, with a per-pass GPU timing snapshot.
+- **Reference Viewer** that renders the bundled IBL Showcase by default, accepts a scene path and `--environment`, logs the device and GPU timing, handles resize and minimize, and reports `--version`.
+- **Tested and checked**: headless unit and acceptance tests, opt-in real-window tests, warnings-as-errors, clang-format 19.1.5, and a pinned glTF Validator over every committed asset; CI runs the headless suite on Windows and Linux.
+
+## Quick start
+
+Prerequisites — Visual Studio 2022 with the C++ workload, CMake 3.25+, Ninja, and the LunarG Vulkan SDK 1.3+ on Windows; GCC 13+, CMake, Ninja, X11 headers, the Vulkan loader, and `glslc` on Linux — are detailed under [Prerequisites](#prerequisites).
+
+From an MSVC developer command prompt on Windows:
+
+```sh
+cmake --preset windows-msvc-debug
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug
+./build/windows-msvc-debug/aurora-viewer.exe
+```
+
+On Linux/X11:
+
+```sh
+cmake --preset linux-gcc-debug
+cmake --build --preset linux-gcc-debug
+ctest --preset linux-gcc-debug
+./build/linux-gcc-debug/aurora-viewer
+```
+
+Run the Viewer from the repository root so the bundled Showcase and Environment resolve. [Build and test](#build-and-test), [Run the Viewer](#run-the-viewer), and [Run the smoke check](#run-the-smoke-check) cover the presets, flags, and opt-in real-window checks.
+
+## Documentation
+
+- [Roadmap](docs/roadmap.md) and [milestone briefs](docs/milestones/)
+- [Architecture decision records](docs/adr/)
+- [Glossary](GLOSSARY.md) of the project's vocabulary
+- [Research notes](docs/research/) behind the importer and decoders
+- [Asset attribution](assets/ATTRIBUTION.md) for committed samples and fixtures
+
+## Technology
+
+The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. It owns a retained scene of nodes, meshes, materials, textures, lights, and cameras, and shades glTF 2.0.1 assets with the core metallic-roughness PBR model under directional lights and image-based light from HDR environments, with a depth buffer and hand-written PNG, baseline JPEG, and Radiance HDR decoders. On Windows and Linux/X11 (including WSLg) the Viewer loads the bundled IBL Showcase and CC0 Environment by default, renders it in a window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
+
+Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)). Committed sample assets and test fixtures are attributed in [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) and [tests/fixtures/ATTRIBUTION.md](tests/fixtures/ATTRIBUTION.md).
 
 ## Prerequisites
 
@@ -92,7 +141,7 @@ Pass `--environment <path>` to light a scene with another Radiance `.hdr` Enviro
 
 A user-supplied scene or Environment gets neutral Scene settings — exposure 1, Environment intensity 1, rotation 0. Only the bundled Showcase paired with the bundled Environment uses the tuned values.
 
-On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.1.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, scene, and Environment, and renders the scene continuously with FIFO (vsync) presentation. It logs the engine's GPU timing snapshot — total frame and per-pass milliseconds averaged over the last 60 frames — every five seconds. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
+On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.2.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, scene, and Environment, and renders the scene continuously with FIFO (vsync) presentation. It logs the engine's GPU timing snapshot — total frame and per-pass milliseconds averaged over the last 60 frames — every five seconds. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
 
 On Linux/X11 (including WSLg) the Viewer does the same through the Vulkan driver behind the display, including lavapipe on WSL. It needs a reachable X display; without one the Viewer reports that the display could not be opened and exits non-zero.
 
@@ -152,7 +201,7 @@ tests/                   unit tests, decoder fixtures, acceptance drivers
 scripts/                 agent build, format, and worktree helpers
 cmake/                   CMake helper scripts (SPIR-V embedding)
 CMakePresets.json        configure, build, and test presets
-docs/                    ADRs, roadmap, milestone briefs, research notes
+docs/                    ADRs, roadmap, milestone briefs, research notes, images
 ```
 
 ## Math conventions
@@ -188,3 +237,7 @@ Debug builds enable the Khronos validation layer when the loader can find it; se
 ## Continuous integration
 
 GitHub Actions builds Windows with MSVC and Linux with GCC in debug and release, then runs CTest on each. The Windows job installs the LunarG Vulkan SDK with Chocolatey and exports `VULKAN_SDK`, which provides both the Vulkan headers and `glslc`; the Linux job installs `libx11-dev`, `libvulkan-dev`, `vulkan-validationlayers`, and `glslc`. The build compiles and embeds the scene shaders on both platforms. Warnings in Aurora's own code fail the build. CI also checks C++ formatting with clang-format 19.1.5 via `scripts/check-format.sh`. A separate job runs the pinned Khronos glTF Validator (`2.0.0-dev.3.10`) over every committed asset and generated fixture. CI leaves `AURORA_WINDOW_TESTS` off because its runners have no desktop; the real-window checks and the smoke executable run locally, and CI builds the smoke executable without running it.
+
+## License
+
+Aurora is released under the [MIT License](LICENSE), copyright © 2026 Dunzier. Committed sample assets and test fixtures keep their upstream licences; see [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) and [tests/fixtures/ATTRIBUTION.md](tests/fixtures/ATTRIBUTION.md).

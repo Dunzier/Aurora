@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose a capability, API, or workflow change
+title: "[Feature]: "
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [roadmap](https://github.com/Dunzier/Aurora/blob/main/docs/roadmap.md) and the [ADRs](https://github.com/Dunzier/Aurora/tree/main/docs/adr) first: the milestone order and the project's rendering choices are deliberately recorded there.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the need or limitation, not only the proposed implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should Aurora do? Include API shape or Viewer flags where they matter.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches, including doing nothing, and why they are worse.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Engine rendering
+        - Public API
+        - Asset import and decoders
+        - Viewer
+        - Build, tests, or CI
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: References, measurements, or examples from other renderers.

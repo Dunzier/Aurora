@@ -4,6 +4,8 @@
 #include <aurora/log.hpp>
 #include <aurora/window.hpp>
 
+#include "showcase.hpp"
+
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -25,15 +27,18 @@ using EngineFactory = std::function<std::unique_ptr<Engine>(std::string& error)>
 using Clock = std::function<std::chrono::steady_clock::time_point()>;
 
 // Creates the window and engine through their factories, initializes the
-// engine against the window's native handle, loads `scene_path`, logs the
-// selected device, and titles the window with `window_title` and the device
-// name. Then pumps events and renders the scene until the user asks to close
-// the window, logging the engine's GPU timing snapshot every five seconds.
-// Shuts the engine down before destroying the window. Returns 0 on a normal
-// close and non-zero when any lifecycle call fails.
+// engine against the window's native handle, loads `scene_path`, applies
+// `settings`, and loads `environment_path` when it is non-empty. It logs the
+// selected device, the scene, and the Environment (or that there is none), and
+// titles the window with `window_title` and the device name. Then pumps events
+// and renders the scene until the user asks to close the window, logging the
+// engine's GPU timing snapshot every five seconds. Shuts the engine down
+// before destroying the window. Returns 0 on a normal close and non-zero when
+// any lifecycle call fails.
 int run(
     const WindowFactory& window_factory, const EngineFactory& engine_factory,
-    std::string_view scene_path, std::string_view window_title, Logger& logger,
+    std::string_view scene_path, std::string_view environment_path, const SceneSettings& settings,
+    std::string_view window_title, Logger& logger,
     Clock clock = [] { return std::chrono::steady_clock::now(); });
 
 }  // namespace aurora::viewer

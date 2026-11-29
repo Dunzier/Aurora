@@ -36,7 +36,9 @@ excerpt() {
     cat "$stderr_path" >&2 || true
 }
 
-"$viewer" "$scene" >"$stdout_path" 2>"$stderr_path" &
+# The acceptance fixtures are direct-light scenes, so `--environment none`
+# keeps the sampled pixels free of image-based light and the Skybox.
+"$viewer" "$scene" --environment none >"$stdout_path" 2>"$stderr_path" &
 viewer_pid=$!
 
 title="Aurora $expected_version"

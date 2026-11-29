@@ -170,10 +170,12 @@ $exitPath = Join-Path $driverDir "exit.txt"
 $driverPath = Join-Path $driverDir "run.cmd"
 
 # PowerShell's Start-Process does not reliably expose the exit code when the
-# child's streams are redirected, so a cmd wrapper records it.
+# child's streams are redirected, so a cmd wrapper records it. The acceptance
+# fixtures are direct-light scenes, so `--environment none` keeps the sampled
+# pixels free of image-based light and the Skybox.
 @"
 @echo off
-"$Viewer" "$Scene" > "$stdoutPath" 2> "$stderrPath"
+"$Viewer" "$Scene" --environment none > "$stdoutPath" 2> "$stderrPath"
 echo %ERRORLEVEL% > "$exitPath"
 "@ | Set-Content -Path $driverPath -Encoding ASCII
 

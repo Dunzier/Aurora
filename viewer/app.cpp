@@ -39,10 +39,32 @@ std::string gpu_timing_message(const GpuTiming& timing) {
     return message;
 }
 
+// Applies the Scene settings the Viewer was asked for. On failure `error`
+// names the setting; the caller shuts the engine down.
+bool apply_scene_settings(Engine& engine, SceneHandle scene, const SceneSettings& settings,
+                          std::string& error) {
+    if (engine.set_scene_exposure(scene, settings.exposure, error) != EngineStatus::Ok) {
+        error = "failed to set the scene exposure: " + error;
+        return false;
+    }
+    if (engine.set_scene_environment_intensity(scene, settings.environment_intensity, error) !=
+        EngineStatus::Ok) {
+        error = "failed to set the environment intensity: " + error;
+        return false;
+    }
+    if (engine.set_scene_environment_rotation(scene, settings.environment_rotation, error) !=
+        EngineStatus::Ok) {
+        error = "failed to set the environment rotation: " + error;
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
-        std::string_view scene_path, std::string_view window_title, Logger& logger, Clock clock) {
+        std::string_view scene_path, std::string_view environment_path,
+        const SceneSettings& settings, std::string_view window_title, Logger& logger, Clock clock) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -60,21 +82,38 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
         return 1;
     }
 
-    const EngineDesc desc{.window = window->native_handle(), .size = window->size()};
-    if (engine->initialize(desc, error) != EngineStatus::Ok) {
-        logger.error("failed to initialize the engine: " + error);
+    const auto fail = [&](const std::string& message) {
+        logger.error(message);
         engine->shutdown();
         window->close();
         return 1;
+    };
+
+    const EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    if (engine->initialize(desc, error) != EngineStatus::Ok) {
+        return fail("failed to initialize the engine: " + error);
     }
 
     error.clear();
     SceneHandle scene;
     if (engine->load_scene(scene_path, scene, error) != EngineStatus::Ok) {
-        logger.error("failed to load scene '" + std::string(scene_path) + "': " + error);
-        engine->shutdown();
-        window->close();
-        return 1;
+        return fail("failed to load scene '" + std::string(scene_path) + "': " + error);
+    }
+
+    if (!apply_scene_settings(*engine, scene, settings, error)) {
+        return fail(error);
+    }
+
+    if (!environment_path.empty()) {
+        EnvironmentHandle environment;
+        if (engine->load_environment(scene, environment_path, environment, error) !=
+            EngineStatus::Ok) {
+            return fail("failed to load environment '" + std::string(environment_path) +
+                        "': " + error);
+        }
+        logger.info("environment: " + std::string(environment_path));
+    } else {
+        logger.info("environment: none");
     }
 
     const DeviceInfo& device = engine->device();

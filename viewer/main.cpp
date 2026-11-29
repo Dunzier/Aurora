@@ -47,5 +47,7 @@ int main(int argc, char** argv) {
         return aurora::Engine::create(error);
     };
 
-    return aurora::viewer::run(window_factory, engine_factory, options.scene_path, title, logger);
+    return aurora::viewer::run(window_factory, engine_factory, options.scene_path,
+                               options.environment_path, aurora::viewer::scene_settings(options),
+                               title, logger);
 }

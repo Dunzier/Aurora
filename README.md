@@ -1,6 +1,6 @@
 # Aurora
 
-Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. It owns a retained scene of nodes, meshes, materials, textures, lights, and cameras, and shades glTF 2.0.1 assets with the core metallic-roughness PBR model under directional lights, a depth buffer, and a hand-written PNG/baseline JPEG decoder. On Windows and Linux/X11 (including WSLg) the Viewer loads a scene (the bundled BoxTextured sample by default), renders it in a window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
+Aurora is a real-time rendering engine shipped as a C++ library, with a thin reference Viewer that links it. The engine creates a Vulkan 1.3 instance, a presentation surface from the host's native window handle, a logical device with one graphics/present queue, and a FIFO swapchain with an SRGB format when one is available. It owns a retained scene of nodes, meshes, materials, textures, lights, and cameras, and shades glTF 2.0.1 assets with the core metallic-roughness PBR model under directional lights and image-based light from HDR environments, with a depth buffer and hand-written PNG, baseline JPEG, and Radiance HDR decoders. On Windows and Linux/X11 (including WSLg) the Viewer loads the bundled IBL Showcase and CC0 Environment by default, renders it in a window titled with Aurora and the selected device, reports resizes, pauses while minimized, and exits cleanly on close.
 
 The roadmap lives in [docs/roadmap.md](docs/roadmap.md), architecture decisions in [docs/adr/](docs/adr/), and project vocabulary in [GLOSSARY.md](GLOSSARY.md). Aurora targets Windows and Linux (X11) with Vulkan and links no third-party libraries ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)). Committed sample assets and test fixtures are attributed in [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) and [tests/fixtures/ATTRIBUTION.md](tests/fixtures/ATTRIBUTION.md).
 
@@ -67,21 +67,32 @@ For release, substitute `linux-gcc-release` in all three commands.
 
 ### Run the Viewer
 
-Run the Viewer from the repository root so its bundled sample resolves:
+Run the Viewer from the repository root so its bundled assets resolve:
 
 ```sh
 ./build/windows-msvc-debug/aurora-viewer.exe   # Windows
 ./build/linux-gcc-debug/aurora-viewer           # Linux
 ```
 
-With no argument the Viewer loads `assets/BoxTextured/glTF-Binary/BoxTextured.glb`. Pass a positional path to inspect your own asset:
+With no arguments the Viewer loads `assets/showcase/ibl-showcase.glb` lit by the CC0 Poly Haven Environment `assets/environments/kloofendal_48d_partly_cloudy_puresky_2k.hdr` — a 2k equirectangular Radiance HDR of a partly cloudy midday sky (provenance and licence in [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md)). The Showcase is a floor with chrome, gold, rough-metal, and red dielectric spheres; its authored camera also places Aurora's synthesized key light, so the shadowed directional light arrives from the Environment's sun. The Viewer applies the tuned exposure, Environment intensity, and rotation that make up the Showcase's look.
+
+Pass a positional path to inspect your own asset:
 
 ```sh
 ./build/windows-msvc-debug/aurora-viewer.exe path/to/scene.glb     # Windows
 ./build/linux-gcc-debug/aurora-viewer path/to/scene.gltf           # Linux
 ```
 
-On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.1.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device and scene path, and renders the scene continuously with FIFO (vsync) presentation. It logs the engine's GPU timing snapshot — total frame and per-pass milliseconds averaged over the last 60 frames — every five seconds. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
+Pass `--environment <path>` to light a scene with another Radiance `.hdr` Environment, or `--environment none` to render without image-based lighting and without a Skybox:
+
+```sh
+./build/windows-msvc-debug/aurora-viewer.exe --environment path/to/sky.hdr
+./build/windows-msvc-debug/aurora-viewer.exe path/to/scene.glb --environment none
+```
+
+A user-supplied scene or Environment gets neutral Scene settings — exposure 1, Environment intensity 1, rotation 0. Only the bundled Showcase paired with the bundled Environment uses the tuned values.
+
+On Windows the Viewer opens a window titled with the Aurora version and the selected device, for example `Aurora 0.1.0 - NVIDIA GeForce GTX 1060 3GB`, logs the device, scene, and Environment, and renders the scene continuously with FIFO (vsync) presentation. It logs the engine's GPU timing snapshot — total frame and per-pass milliseconds averaged over the last 60 frames — every five seconds. Resize it freely — resizes are logged to stdout and the swapchain is recreated — minimize it to pause rendering, restore it to resume, and close it to exit with status 0. A load or render failure logs the engine's descriptive error and exits non-zero.
 
 On Linux/X11 (including WSLg) the Viewer does the same through the Vulkan driver behind the display, including lavapipe on WSL. It needs a reachable X display; without one the Viewer reports that the display could not be opened and exits non-zero.
 
@@ -132,7 +143,7 @@ platform/win32/          Win32 window backend
 platform/x11/            X11 window backend
 viewer/                  reference application
 smoke/                   non-interactive acceptance executable
-assets/                  committed glTF samples, acceptance fixture, attribution
+assets/                  committed glTF samples, showcase, Environment, attribution
 tests/                   unit tests, decoder fixtures, acceptance drivers
 scripts/                 agent build, format, and worktree helpers
 cmake/                   CMake helper scripts (SPIR-V embedding)
@@ -166,7 +177,7 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
-On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create Win32 windows, resize them through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close them with `WM_CLOSE`; they also initialize the real engine against those windows, check a device was selected, render frames, recreate the swapchain by resizing twice, exercise out-of-date recovery by resizing once without notifying the engine, minimize and restore, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. They also load and render BoxTextured through the real Vulkan pipeline, including a swapchain recreation, and verify invalid scene handles. The Windows tests capture the presented window at two exposures and assert the same scene renders materially brighter at the higher one. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, re-initialize after shutdown, and load and render a scene. With the option on, CTest also runs `viewer_window_acceptance`, `viewer_window_lit_shadow_acceptance`, and the `smoke_run` acceptance executable. The Windows check drives the real Viewer from PowerShell with the generated solid-red fixture: it waits for its window, resizes it, samples the centre of the presented lit scene (expected red dominance), moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented scene centre for red dominance, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. Both platform drivers also run the generated `lit-shadow.glb`: they assert that sampled lit-floor pixels are red-dominant and that pixels inside the raised occluder's shadow are significantly darker. [`assets/fixtures/README.md`](assets/fixtures/README.md) records both fixtures' structure and sample points. The Viewer's event-loop and option-parsing tests use a fake window and a fake engine and always run.
+On Linux, substitute `linux-gcc-debug` in all three commands; the tests need an X display such as WSLg. On Windows they create Win32 windows, resize them through `SetWindowPos`, verify the resize callback (including the zero size a minimized window reports), and close them with `WM_CLOSE`; they also initialize the real engine against those windows, check a device was selected, render frames, recreate the swapchain by resizing twice, exercise out-of-date recovery by resizing once without notifying the engine, minimize and restore, shut down twice, re-initialize after shutdown, and repeat open/resize/close cycles. They also load and render BoxTextured through the real Vulkan pipeline, including a swapchain recreation, and verify invalid scene handles. The Windows tests capture the presented window at two exposures and assert the same scene renders materially brighter at the higher one. On Linux they create a hidden X11 window, verify that unmapping and mapping it reports the zero and restored sizes, resize it from a second X connection, and send `WM_DELETE_WINDOW`; they also initialize the real engine against a visible X11 window, render frames, resize it with and without notifying the engine, minimize it by unmapping, re-initialize after shutdown, and load and render a scene. With the option on, CTest also runs `viewer_window_acceptance`, `viewer_window_lit_shadow_acceptance`, and the `smoke_run` acceptance executable. The Windows check drives the real Viewer from PowerShell with the generated solid-red fixture: it waits for its window, resizes it, samples the centre of the presented lit scene (expected red dominance), moves it, minimizes and restores it twice, requests close, and checks the exit code is 0, the resize and minimize were logged, the title matches the logged device, and no validation errors were printed on either output stream. The Linux check uses [`tests/x11_window_driver.cpp`](tests/x11_window_driver.cpp) to resize the Viewer under a display such as WSLg, samples the presented scene centre for red dominance, and checks the exit code, the logged resize and selected device, and both output streams for validation errors. Both platform drivers also run the generated `lit-shadow.glb`: they assert that sampled lit-floor pixels are red-dominant and that pixels inside the raised occluder's shadow are significantly darker. Both platform drivers pass `--environment none`, so the samples stay direct-light only. [`assets/fixtures/README.md`](assets/fixtures/README.md) records both fixtures' structure and sample points. The Viewer's event-loop and option-parsing tests use a fake window and a fake engine and always run; they cover the environment flags, the tuned Showcase settings, and the neutral settings for user content.
 
 Debug builds enable the Khronos validation layer when the loader can find it; set `VK_LAYER_PATH` to the SDK's layer directory to run the real-window tests validation-clean.
 

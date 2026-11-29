@@ -163,6 +163,10 @@ _Avoid_: Iconic, hidden
 The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
 _Avoid_: Demo app, editor
 
+**Showcase**:
+The generated Scene the Viewer presents with no arguments: a floor and four spheres spanning the metallic-roughness range, paired with the bundled Environment and its tuned Exposure, Environment intensity, and Environment rotation.
+_Avoid_: Demo scene, sample scene
+
 **Smoke run**:
 The non-interactive `aurora-smoke` executable. It opens a native window, initializes the engine, loads a Scene, renders a fixed number of frames, resizes the window once, renders again, and completes a second initialize/load/render/shutdown cycle, reporting success through its exit code.
 _Avoid_: Test app, demo

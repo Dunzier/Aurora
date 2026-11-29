@@ -199,6 +199,7 @@ if(BUILD_TESTING)
         tests/frame_graph_test.cpp
         tests/gltf_test.cpp
         tests/gpu_timing_test.cpp
+        tests/half_test.cpp
         tests/hdr_test.cpp
         tests/jpeg_test.cpp
         tests/json_test.cpp

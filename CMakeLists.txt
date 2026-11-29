@@ -102,6 +102,7 @@ add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT
 # is not part of the public API.
 add_library(aurora_asset STATIC
     engine/src/asset/gltf.cpp
+    engine/src/asset/hdr.cpp
     engine/src/asset/inflate.cpp
     engine/src/asset/jpeg.cpp
     engine/src/asset/json.cpp
@@ -180,6 +181,7 @@ if(BUILD_TESTING)
         tests/frame_graph_test.cpp
         tests/gltf_test.cpp
         tests/gpu_timing_test.cpp
+        tests/hdr_test.cpp
         tests/jpeg_test.cpp
         tests/json_test.cpp
         tests/log_test.cpp

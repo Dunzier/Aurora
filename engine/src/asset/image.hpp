@@ -28,6 +28,17 @@ struct Image {
     }
 };
 
+// A decoded HDR image as linear RGB floats, top-left origin, tightly packed
+// with three floats per pixel. Radiance RGBE files decode here; glTF textures
+// stay 8-bit Images. The pixel limit bounds RGB float output to 192 MiB.
+constexpr std::size_t kMaxHdrPixels = 16U * 1024U * 1024U;
+
+struct FloatImage {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<float> pixels;
+};
+
 // Decodes a PNG image from its file bytes. The supported subset is 8-bit
 // colour types 0, 2, 3, 4, and 6, non-interlaced, filter types 0-4, PLTE and
 // tRNS, zlib/DEFLATE with Adler-32, and multiple IDAT chunks. It rejects
@@ -39,6 +50,14 @@ struct Image {
 // Decodes a baseline JPEG image from its file bytes.
 [[nodiscard]] bool decode_jpeg(std::span<const std::uint8_t> bytes, Image& image,
                                std::string& error);
+
+// Decodes a Radiance RGBE (.hdr) image from its file bytes. It supports the
+// #?RADIANCE and #?RGBE magic lines, FORMAT=32-bit_rle_rgbe, flat and new-style
+// RLE scanlines, and divides decoded pixels by EXPOSURE; COLORCORR and other
+// header variables are ignored. XYZE, old-style RLE, malformed, truncated, and
+// oversized inputs are rejected with a descriptive error.
+[[nodiscard]] bool decode_hdr(std::span<const std::uint8_t> bytes, FloatImage& image,
+                              std::string& error);
 
 // Identifies the image format from its magic bytes and decodes it. `mime_type`
 // may be empty; when present it must be "image/png" or "image/jpeg" and must

@@ -1,8 +1,9 @@
-# Generated acceptance fixtures
+# Generated fixtures
 
-The real-window acceptance checks render the fixtures in this directory. Both
-are generated data covered by the repository's MIT licence and contain no
-third-party content. See [`../ATTRIBUTION.md`](../ATTRIBUTION.md).
+The real-window acceptance checks render `solid.glb` and `lit-shadow.glb`, and
+the headless decoder tests read `ibl-sky.hdr`. All are generated data covered
+by the repository's MIT licence and contain no third-party content. See
+[`../ATTRIBUTION.md`](../ATTRIBUTION.md).
 
 ## solid.glb
 
@@ -48,3 +49,29 @@ python assets/fixtures/generate_lit_shadow.py
 
 The script uses only the Python standard library and is deterministic: the
 same script produces the same bytes.
+
+## ibl-sky.hdr
+
+`ibl-sky.hdr` is a Radiance RGBE equirectangular sky read by the headless HDR
+decoder tests:
+
+- 64×32 pixels in the standard `-Y 32 +X 64` layout with new-style RLE
+  scanlines,
+- a blue gradient upper hemisphere, deep blue at the zenith and lighter at the
+  horizon,
+- dark neutral ground below the equator,
+- a warm bright lobe centred on the authored direction: azimuth 0° (+Z),
+  30° above the horizon, at image column `u = 0.5` and row `v = 1/3`.
+
+The engine's equirectangular convention maps `u` to longitude -180°..+180°
+with +Z at the image centre and +X at `u = 0.75`, and `v` to latitude
++90°..-90° from the top row down.
+
+Regenerate the fixture with the committed script:
+
+```sh
+python assets/fixtures/generate_ibl_sky.py
+```
+
+The script uses only the Python standard library and IEEE arithmetic (plus
+`frexp` and `sqrt`), so the same bytes come out on every platform.

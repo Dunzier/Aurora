@@ -190,6 +190,114 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
     window->close();
 }
 
+AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora environment test", .size = {320, 240}, .visible = false}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+    CHECK(!engine->environment(scene));
+
+    const std::filesystem::path fixture =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl-sky.hdr";
+    aurora::EnvironmentHandle environment;
+    error.clear();
+    CHECK(engine->load_environment(scene, fixture.string(), environment, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(environment);
+    CHECK(engine->environment(scene) == environment);
+
+    // Settings are legal with an Environment attached and do not rerun the
+    // precompute.
+    CHECK(engine->set_scene_environment_intensity(scene, 2.0F, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->set_scene_environment_rotation(scene, 1.25F, error) == aurora::EngineStatus::Ok);
+    // The scene path renders normally while the prepared maps are attached.
+    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+
+    // A second load replaces the Environment: the new handle differs and the
+    // previous one no longer matches the Scene.
+    aurora::EnvironmentHandle replacement;
+    error.clear();
+    CHECK(engine->load_environment(scene, fixture.string(), replacement, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK(replacement != environment);
+    CHECK(engine->environment(scene) == replacement);
+
+    // A failed replacement leaves the previous Environment attached.
+    aurora::EnvironmentHandle failed;
+    const std::filesystem::path missing =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/no-such-environment.hdr";
+    error.clear();
+    CHECK(engine->load_environment(scene, missing.string(), failed, error) ==
+          aurora::EngineStatus::IoError);
+    CHECK(!error.empty());
+    CHECK(!failed);
+    CHECK(engine->environment(scene) == replacement);
+
+    const std::filesystem::path not_hdr =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+    error.clear();
+    CHECK(engine->load_environment(scene, not_hdr.string(), failed, error) ==
+          aurora::EngineStatus::AssetError);
+    CHECK(!error.empty());
+    CHECK(!failed);
+    CHECK(engine->environment(scene) == replacement);
+
+    // Clearing detaches and invalidates the handle; clearing again is a no-op.
+    CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(!engine->environment(scene));
+    CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+
+    // Reattaching after a clear issues a fresh handle.
+    aurora::EnvironmentHandle reattached;
+    CHECK(engine->load_environment(scene, fixture.string(), reattached, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK(reattached != environment);
+    CHECK(reattached != replacement);
+    CHECK(engine->environment(scene) == reattached);
+
+    // Scene destruction releases the Environment and makes its Scene handle
+    // stale.
+    CHECK(engine->destroy_scene(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(!engine->environment(scene));
+    error.clear();
+    CHECK(engine->load_environment(scene, fixture.string(), reattached, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    // Shutdown releases every remaining Environment and invalidates handles.
+    aurora::SceneHandle other;
+    CHECK(engine->create_scene(other, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->load_environment(other, fixture.string(), reattached, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK(engine->environment(other) == reattached);
+    engine->shutdown();
+    CHECK(!engine->environment(other));
+
+    window->close();
+}
+
 AURORA_TEST(engine_exposure_changes_the_presented_image_on_a_win32_window) {
     std::string error;
     const auto window = aurora::Window::create(

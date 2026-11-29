@@ -61,6 +61,8 @@ endif()
 
 set(AURORA_GENERATED_DIR ${PROJECT_BINARY_DIR}/generated)
 set(AURORA_SHADER_BUILD_DIR ${PROJECT_BINARY_DIR}/shaders)
+set(AURORA_SHADER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders)
+set(AURORA_SHADER_COMMON ${AURORA_SHADER_INCLUDE_DIR}/ibl_common.glsl)
 file(MAKE_DIRECTORY ${AURORA_GENERATED_DIR} ${AURORA_SHADER_BUILD_DIR})
 
 function(aurora_embed_shader source stage symbol header_var)
@@ -73,7 +75,7 @@ function(aurora_embed_shader source stage symbol header_var)
         # SPIR-V 1.5 (the Vulkan 1.2 environment) lowers discard to OpKill
         # instead of requiring the optional DemoteToHelperInvocation feature.
         COMMAND ${AURORA_GLSLC_EXECUTABLE} -fshader-stage=${stage}
-                --target-env=vulkan1.2 -O -o ${spv}
+                --target-env=vulkan1.2 -O -I${AURORA_SHADER_INCLUDE_DIR} -o ${spv}
                 ${CMAKE_CURRENT_SOURCE_DIR}/${source}
         COMMAND ${CMAKE_COMMAND}
                 -DINPUT=${spv}
@@ -81,6 +83,7 @@ function(aurora_embed_shader source stage symbol header_var)
                 -DSYMBOL=${symbol}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+                ${AURORA_SHADER_COMMON}
                 ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_spirv.cmake
         COMMENT "Compiling ${stem} shader"
         VERBATIM)
@@ -93,9 +96,19 @@ aurora_embed_shader(engine/shaders/shadow.vert vert kShadowVertexShader SHADOW_V
 aurora_embed_shader(engine/shaders/shadow.frag frag kShadowFragmentShader SHADOW_FRAGMENT_HEADER)
 aurora_embed_shader(engine/shaders/tonemap.vert vert kTonemapVertexShader TONEMAP_VERTEX_HEADER)
 aurora_embed_shader(engine/shaders/tonemap.frag frag kTonemapFragmentShader TONEMAP_FRAGMENT_HEADER)
+aurora_embed_shader(engine/shaders/ibl.vert vert kIblVertexShader IBL_VERTEX_HEADER)
+aurora_embed_shader(engine/shaders/ibl_equirect.frag frag kIblEquirectFragmentShader
+    IBL_EQUIRECT_HEADER)
+aurora_embed_shader(engine/shaders/ibl_irradiance.frag frag kIblIrradianceFragmentShader
+    IBL_IRRADIANCE_HEADER)
+aurora_embed_shader(engine/shaders/ibl_prefilter.frag frag kIblPrefilterFragmentShader
+    IBL_PREFILTER_HEADER)
+aurora_embed_shader(engine/shaders/ibl_brdf.frag frag kIblBrdfFragmentShader IBL_BRDF_HEADER)
 add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT_HEADER}
     ${SHADOW_VERTEX_HEADER} ${SHADOW_FRAGMENT_HEADER}
-    ${TONEMAP_VERTEX_HEADER} ${TONEMAP_FRAGMENT_HEADER})
+    ${TONEMAP_VERTEX_HEADER} ${TONEMAP_FRAGMENT_HEADER}
+    ${IBL_VERTEX_HEADER} ${IBL_EQUIRECT_HEADER} ${IBL_IRRADIANCE_HEADER}
+    ${IBL_PREFILTER_HEADER} ${IBL_BRDF_HEADER})
 
 # The asset importer is an internal library so the headless tests can drive the
 # parsers and decoders directly with fixture bytes. It contains no Vulkan and
@@ -118,6 +131,7 @@ add_library(aurora STATIC
     engine/src/engine.cpp
     engine/src/frame_graph.cpp
     engine/src/gpu_timing.cpp
+    engine/src/ibl.cpp
     engine/src/log.cpp
     engine/src/scene_lights.cpp
     engine/src/scene_store.cpp

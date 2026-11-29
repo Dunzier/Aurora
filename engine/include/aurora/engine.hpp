@@ -13,8 +13,9 @@
 namespace aurora {
 
 namespace asset {
+struct FloatImage;
 struct LoadedScene;
-}
+}  // namespace asset
 
 namespace detail {
 class SceneStore;
@@ -151,6 +152,40 @@ public:
     [[nodiscard]] virtual EngineStatus set_scene_exposure(SceneHandle scene, float exposure,
                                                           std::string& error);
 
+    // Loads a Radiance .hdr Environment for the Scene, replacing any Environment
+    // already attached. Requires an initialized engine. Returns IoError for
+    // filesystem failures and AssetError for malformed or unsupported images;
+    // a failed replacement leaves the previous Environment attached and the
+    // output handle invalid. On success the handle refers to the new
+    // Environment, any previous Environment handle is stale, and the Scene's
+    // Exposure, Environment intensity, and Environment rotation keep their
+    // values. Loading prepares the image-based-lighting maps on the GPU and
+    // blocks until they are ready.
+    [[nodiscard]] virtual EngineStatus load_environment(SceneHandle scene, std::string_view path,
+                                                        EnvironmentHandle& environment,
+                                                        std::string& error);
+
+    // Detaches the Scene's Environment and releases its GPU resources. A Scene
+    // without an Environment returns Ok. Legal before initialize.
+    [[nodiscard]] virtual EngineStatus clear_scene_environment(SceneHandle scene,
+                                                               std::string& error);
+
+    // The Scene's Environment, or an invalid handle when none is attached.
+    [[nodiscard]] virtual EnvironmentHandle environment(SceneHandle scene) const noexcept;
+
+    // Sets the Scene's Environment intensity: a finite, non-negative scale for
+    // image-based light and the Skybox. The default is 1.0. It is CPU-side
+    // scene state, so it is legal before initialize, persists across
+    // Environment replacement, and is stored with no Environment attached.
+    [[nodiscard]] virtual EngineStatus
+    set_scene_environment_intensity(SceneHandle scene, float intensity, std::string& error);
+
+    // Sets the Scene's Environment rotation about +Y in radians: any finite
+    // value. The default is 0. Like intensity it is CPU-side scene state, so it
+    // is legal before initialize and persists across replacement and clear.
+    [[nodiscard]] virtual EngineStatus
+    set_scene_environment_rotation(SceneHandle scene, float rotation, std::string& error);
+
     // Loads a .gltf or .glb asset synchronously and adopts its default scene.
     // Requires an initialized engine. Returns IoError for filesystem failures
     // and AssetError for malformed or unsupported assets; a failed load leaves
@@ -214,6 +249,11 @@ private:
     [[nodiscard]] virtual bool is_initialized() const noexcept;
     [[nodiscard]] virtual EngineStatus
     upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene, std::string& error);
+    // Prepares an Environment's GPU maps. The previous Environment, if any,
+    // stays intact when this fails.
+    [[nodiscard]] virtual EngineStatus
+    upload_environment(std::uint64_t scene_id, const asset::FloatImage& image, std::string& error);
+    virtual void release_environment(std::uint64_t scene_id) noexcept;
     virtual void release_scene(std::uint64_t scene_id) noexcept;
     [[nodiscard]] virtual EngineStatus render_scene_data(std::uint64_t scene_id,
                                                          const asset::LoadedScene& scene,

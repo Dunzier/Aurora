@@ -14,6 +14,14 @@ struct SceneData {
     asset::LoadedScene data;
     // The linear scale applied to the scene image before tone mapping.
     float exposure = 1.0F;
+    // The Scene's current Environment, or 0 when none is attached. Environment
+    // IDs come from a process-wide counter, so a replaced Environment's handle
+    // never matches again.
+    std::uint64_t environment = 0;
+    // The scale applied to image-based light and the Skybox.
+    float environment_intensity = 1.0F;
+    // The Environment's rotation about +Y in radians.
+    float environment_rotation = 0.0F;
 };
 
 // Owns the CPU side of every scene. Scene IDs come from one process-wide
@@ -55,6 +63,11 @@ public:
     // Allocates a process-unique scene ID and stores an empty scene. Returns
     // false when the ID space is exhausted, which cannot happen in practice.
     [[nodiscard]] bool create(std::uint64_t& id, std::string& error);
+
+    // Allocates a process-unique Environment ID. IDs are never reused, so a
+    // replaced Environment's handle stays stale. Returns 0 only after the
+    // 64-bit ID space is exhausted, which cannot happen in practice.
+    [[nodiscard]] static std::uint64_t create_environment_id() noexcept;
 
     void erase(std::uint64_t id) noexcept;
     [[nodiscard]] bool exists(std::uint64_t id) const noexcept;

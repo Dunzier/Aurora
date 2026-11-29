@@ -21,6 +21,8 @@ struct DirectionalLight {
 // are invalid; the only way to obtain a valid one is from the Engine. Scene IDs
 // are never reused, and node and mesh handles encode their owning scene, so a
 // handle becomes invalid when its scene is destroyed or the engine shuts down.
+// An EnvironmentHandle becomes invalid when its Environment is replaced or
+// cleared, and with its Scene.
 class SceneHandle {
 public:
     constexpr SceneHandle() noexcept = default;
@@ -66,6 +68,24 @@ public:
 
 private:
     constexpr explicit MeshHandle(std::uint64_t value) noexcept : value_(value) {}
+
+    std::uint64_t value_ = 0;
+
+    friend class Engine;
+};
+
+class EnvironmentHandle {
+public:
+    constexpr EnvironmentHandle() noexcept = default;
+
+    friend constexpr bool operator==(const EnvironmentHandle&,
+                                     const EnvironmentHandle&) noexcept = default;
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
+        return value_ != 0;
+    }
+
+private:
+    constexpr explicit EnvironmentHandle(std::uint64_t value) noexcept : value_(value) {}
 
     std::uint64_t value_ = 0;
 

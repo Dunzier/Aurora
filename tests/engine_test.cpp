@@ -1,6 +1,8 @@
 #include <aurora/engine.hpp>
 
+#include <limits>
 #include <string>
+#include <vector>
 
 #include "harness.hpp"
 
@@ -101,4 +103,116 @@ AURORA_TEST(engine_names_are_descriptive) {
     CHECK_STR_EQ(aurora::to_string(aurora::EngineStatus::VulkanError), "Vulkan error");
     CHECK_STR_EQ(aurora::to_string(aurora::DeviceType::DiscreteGpu), "discrete GPU");
     CHECK_STR_EQ(aurora::to_string(aurora::DeviceType::Cpu), "CPU device");
+}
+
+AURORA_TEST(environment_settings_are_cpu_side_and_legal_before_initialize) {
+    std::string error;
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    CHECK_STR_EQ(error, "");
+    if (engine == nullptr) {
+        return;
+    }
+
+    aurora::SceneHandle scene;
+    CHECK(engine->create_scene(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+
+    // A Scene starts without an Environment, and its settings still apply.
+    CHECK(!engine->environment(scene));
+    error.clear();
+    CHECK(engine->set_scene_environment_intensity(scene, 1.5F, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(engine->set_scene_environment_rotation(scene, -0.75F, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+
+    // Clearing a Scene that has no Environment is a no-op.
+    CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(!engine->environment(scene));
+
+    // Loading prepares GPU maps, so it needs an initialized engine.
+    aurora::EnvironmentHandle environment;
+    error.clear();
+    CHECK(engine->load_environment(scene, "fixtures/ibl-sky.hdr", environment, error) ==
+          aurora::EngineStatus::NotInitialized);
+    CHECK(!error.empty());
+    CHECK(!environment);
+
+    // An empty path is invalid before the lifecycle check.
+    error.clear();
+    CHECK(engine->load_environment(scene, "", environment, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    CHECK(!environment);
+
+    engine->shutdown();
+}
+
+AURORA_TEST(environment_api_rejects_invalid_stale_and_foreign_scenes) {
+    std::string error;
+    const auto engine = aurora::Engine::create(error);
+    const auto other_engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    CHECK(other_engine != nullptr);
+    if (engine == nullptr || other_engine == nullptr) {
+        return;
+    }
+
+    aurora::SceneHandle scene;
+    aurora::SceneHandle foreign_scene;
+    CHECK(engine->create_scene(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(other_engine->create_scene(foreign_scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+    CHECK(foreign_scene);
+
+    const auto invalid = [&](aurora::SceneHandle handle) {
+        error = "stale";
+        CHECK(engine->set_scene_environment_intensity(handle, 1.0F, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+        error = "stale";
+        CHECK(engine->set_scene_environment_rotation(handle, 0.0F, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+        error = "stale";
+        CHECK(engine->clear_scene_environment(handle, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+        CHECK(!engine->environment(handle));
+
+        aurora::EnvironmentHandle environment;
+        error = "stale";
+        CHECK(engine->load_environment(handle, "fixtures/ibl-sky.hdr", environment, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+        CHECK(!environment);
+    };
+    invalid(aurora::SceneHandle{});
+    invalid(foreign_scene);
+
+    // Values are validated for a valid Scene independent of the lifecycle.
+    for (const float intensity :
+         {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -0.5F}) {
+        error = "stale";
+        CHECK(engine->set_scene_environment_intensity(scene, intensity, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+    }
+    for (const float rotation :
+         {std::numeric_limits<float>::quiet_NaN(), -std::numeric_limits<float>::infinity()}) {
+        error = "stale";
+        CHECK(engine->set_scene_environment_rotation(scene, rotation, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+    }
+
+    CHECK(engine->destroy_scene(scene, error) == aurora::EngineStatus::Ok);
+    invalid(scene);
+    CHECK(engine->destroy_scene(foreign_scene, error) == aurora::EngineStatus::InvalidArgument);
+
+    // Shutdown makes the surviving Scene's handles invalid too.
+    engine->shutdown();
+    invalid(foreign_scene);
+    other_engine->shutdown();
 }

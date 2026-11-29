@@ -4,8 +4,12 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <utility>
+#include <vector>
 
+#include "asset/image.hpp"
 #include "asset/loader.hpp"
 #include "scene_store.hpp"
 #include "vulkan_engine.hpp"
@@ -16,6 +20,21 @@ namespace {
 std::filesystem::path path_from_utf8(std::string_view text) {
     return std::filesystem::path(
         std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
+bool read_file_bytes(const std::filesystem::path& path, std::vector<std::uint8_t>& bytes,
+                     std::string& error) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        error = "cannot open the file";
+        return false;
+    }
+    bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    if (file.bad()) {
+        error = "the file could not be read";
+        return false;
+    }
+    return true;
 }
 
 detail::SceneData* find_scene(detail::SceneStore& store, std::uint64_t scene_id) noexcept {
@@ -146,6 +165,110 @@ EngineStatus Engine::set_scene_exposure(SceneHandle scene, float exposure, std::
         return EngineStatus::InvalidArgument;
     }
     data->exposure = exposure;
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::load_environment(SceneHandle scene, std::string_view path,
+                                      EnvironmentHandle& environment, std::string& error) {
+    error.clear();
+    environment = EnvironmentHandle{};
+    if (path.empty()) {
+        error = "environment path is empty";
+        return EngineStatus::InvalidArgument;
+    }
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!is_initialized()) {
+        error = "load_environment requires initialize";
+        return EngineStatus::NotInitialized;
+    }
+
+    std::vector<std::uint8_t> bytes;
+    std::string read_error;
+    if (!read_file_bytes(path_from_utf8(path), bytes, read_error)) {
+        error = "cannot load environment '" + std::string(path) + "': " + read_error;
+        return EngineStatus::IoError;
+    }
+
+    asset::FloatImage image;
+    std::string decode_error;
+    if (!asset::decode_hdr(bytes, image, decode_error)) {
+        error = "cannot load environment '" + std::string(path) + "': " + decode_error;
+        return EngineStatus::AssetError;
+    }
+
+    const std::uint64_t environment_id = detail::SceneStore::create_environment_id();
+    if (environment_id == 0) {
+        error = "the environment ID space is exhausted";
+        return EngineStatus::InvalidArgument;
+    }
+    std::string upload_error;
+    const EngineStatus upload_status = upload_environment(scene.value_, image, upload_error);
+    if (upload_status != EngineStatus::Ok) {
+        // The backend leaves the previous Environment attached on failure.
+        error = std::move(upload_error);
+        return upload_status;
+    }
+
+    data->environment = environment_id;
+    environment = EnvironmentHandle{environment_id};
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::clear_scene_environment(SceneHandle scene, std::string& error) {
+    error.clear();
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (data->environment != 0) {
+        release_environment(scene.value_);
+        data->environment = 0;
+    }
+    return EngineStatus::Ok;
+}
+
+EnvironmentHandle Engine::environment(SceneHandle scene) const noexcept {
+    const detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr || data->environment == 0) {
+        return EnvironmentHandle{};
+    }
+    return EnvironmentHandle{data->environment};
+}
+
+EngineStatus Engine::set_scene_environment_intensity(SceneHandle scene, float intensity,
+                                                     std::string& error) {
+    error.clear();
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!std::isfinite(intensity) || intensity < 0.0f) {
+        error = "environment intensity must be finite and non-negative";
+        return EngineStatus::InvalidArgument;
+    }
+    data->environment_intensity = intensity;
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::set_scene_environment_rotation(SceneHandle scene, float rotation,
+                                                    std::string& error) {
+    error.clear();
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!std::isfinite(rotation)) {
+        error = "environment rotation must be finite";
+        return EngineStatus::InvalidArgument;
+    }
+    data->environment_rotation = rotation;
     return EngineStatus::Ok;
 }
 
@@ -370,6 +493,14 @@ bool Engine::is_initialized() const noexcept {
 EngineStatus Engine::upload_scene(std::uint64_t, const asset::LoadedScene&, std::string&) {
     return EngineStatus::Ok;
 }
+
+EngineStatus Engine::upload_environment(std::uint64_t, const asset::FloatImage&,
+                                        std::string& error) {
+    error = "this engine backend cannot load environments";
+    return EngineStatus::UnsupportedPlatform;
+}
+
+void Engine::release_environment(std::uint64_t) noexcept {}
 
 void Engine::release_scene(std::uint64_t) noexcept {}
 

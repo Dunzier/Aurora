@@ -14,6 +14,7 @@
 
 #include "asset/loader.hpp"
 #include "frame_graph.hpp"
+#include "ibl.hpp"
 #include "vulkan_common.hpp"
 #include "vulkan_scene.hpp"
 #include "vulkan_surface.hpp"
@@ -328,6 +329,10 @@ private:
     }
     [[nodiscard]] EngineStatus upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
                                             std::string& error) override;
+    [[nodiscard]] EngineStatus upload_environment(std::uint64_t scene_id,
+                                                  const asset::FloatImage& image,
+                                                  std::string& error) override;
+    void release_environment(std::uint64_t scene_id) noexcept override;
     void release_scene(std::uint64_t scene_id) noexcept override;
     [[nodiscard]] EngineStatus render_scene_data(std::uint64_t scene_id,
                                                  const asset::LoadedScene& scene, float exposure,
@@ -371,6 +376,7 @@ private:
     DeviceInfo device_info_{};
     GraphResourcePool graph_resources_;
     SceneRenderer scene_renderer_;
+    EnvironmentBaker environment_baker_;
     ToneMapper tone_mapper_;
     GpuTimingRecorder gpu_timing_;
 };
@@ -504,6 +510,9 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
         return fail_initialize();
     }
     if (!tone_mapper_.create(device_, swapchain_.format(), graph_resources_.hdr().view, error)) {
+        return fail_initialize();
+    }
+    if (!environment_baker_.create(physical_device_, device_, queue_, queue_family_, error)) {
         return fail_initialize();
     }
 
@@ -933,11 +942,30 @@ EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::Loa
     return EngineStatus::Ok;
 }
 
+EngineStatus VulkanEngine::upload_environment(std::uint64_t scene_id,
+                                              const asset::FloatImage& image, std::string& error) {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+    }
+    if (!environment_baker_.bake(scene_id, image, error)) {
+        return EngineStatus::VulkanError;
+    }
+    return EngineStatus::Ok;
+}
+
+void VulkanEngine::release_environment(std::uint64_t scene_id) noexcept {
+    if (device_ != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(device_);
+    }
+    environment_baker_.release(scene_id);
+}
+
 void VulkanEngine::release_scene(std::uint64_t scene_id) noexcept {
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
     }
     scene_renderer_.release_scene(scene_id);
+    environment_baker_.release(scene_id);
 }
 
 EngineStatus VulkanEngine::resize(WindowSize size, std::string& error) {
@@ -968,6 +996,7 @@ void VulkanEngine::shutdown_impl() noexcept {
     }
     gpu_timing_.destroy(device_);
     scene_renderer_.destroy(device_);
+    environment_baker_.destroy(device_);
     tone_mapper_.destroy(device_);
     graph_resources_.destroy(device_);
     if (device_ != VK_NULL_HANDLE) {

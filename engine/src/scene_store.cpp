@@ -5,8 +5,13 @@
 namespace aurora::detail {
 namespace {
 
-// Engines may live on different threads, so the shared counter is atomic.
+// Engines may live on different threads, so the shared counters are atomic.
 std::atomic<std::uint64_t>& next_scene_id() noexcept {
+    static std::atomic<std::uint64_t> counter{1};
+    return counter;
+}
+
+std::atomic<std::uint64_t>& next_environment_id() noexcept {
     static std::atomic<std::uint64_t> counter{1};
     return counter;
 }
@@ -22,6 +27,10 @@ bool SceneStore::create(std::uint64_t& id, std::string& error) {
     id = value;
     scenes_.emplace(id, SceneData{});
     return true;
+}
+
+std::uint64_t SceneStore::create_environment_id() noexcept {
+    return next_environment_id().fetch_add(1);
 }
 
 void SceneStore::erase(std::uint64_t id) noexcept {

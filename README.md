@@ -37,10 +37,11 @@ ctest --preset linux-gcc-debug
 ./build/linux-gcc-debug/aurora-viewer
 ```
 
-Run the Viewer from the repository root so the bundled Showcase and Environment resolve. [Build and test](#build-and-test), [Run the Viewer](#run-the-viewer), and [Run the smoke check](#run-the-smoke-check) cover the presets, flags, and opt-in real-window checks.
+Run the Viewer from the repository root so the bundled Showcase and Environment resolve. [Build and test](#build-and-test), [Run the Viewer](#run-the-viewer), and [Run the smoke check](#run-the-smoke-check) cover the presets, flags, and opt-in real-window checks. The [handbook](docs/guide/getting-started.md) is the guided path from a fresh checkout to a rendered frame.
 
 ## Documentation
 
+- [Handbook](docs/guide/getting-started.md): getting started, the public API, architecture, asset support, and status
 - [Roadmap](docs/roadmap.md) and [milestone briefs](docs/milestones/)
 - [Architecture decision records](docs/adr/)
 - [Glossary](GLOSSARY.md) of the project's vocabulary
@@ -190,7 +191,7 @@ Aurora fails well but does not recover. Device loss, out-of-memory, surface loss
 
 ## API stability
 
-Aurora's public headers — [`engine.hpp`](engine/include/aurora/engine.hpp), [`scene.hpp`](engine/include/aurora/scene.hpp), [`window.hpp`](engine/include/aurora/window.hpp), [`math.hpp`](engine/include/aurora/math.hpp), [`log.hpp`](engine/include/aurora/log.hpp), and the generated `version.hpp` — are the API contract. From v1.0.0 they follow semantic versioning for source compatibility: a 1.x release may add API and deprecate API, but code that compiled against an earlier 1.x release keeps compiling; removing or changing public API requires 2.0. There is deliberately no ABI promise: a binary built against one Aurora version or compiler is not guaranteed to link against another, so rebuild against the version you use. Internal headers, the renderer's GPU layout, and the reference Viewer are not part of the API. [ADR-0012](docs/adr/0012-source-compatibility-at-v1-0.md) records the decision and the rejected alternatives.
+Aurora's public headers — [`engine.hpp`](engine/include/aurora/engine.hpp), [`scene.hpp`](engine/include/aurora/scene.hpp), [`window.hpp`](engine/include/aurora/window.hpp), [`math.hpp`](engine/include/aurora/math.hpp), [`log.hpp`](engine/include/aurora/log.hpp), and the generated `version.hpp` — are the API contract. From v1.0.0 they follow semantic versioning for source compatibility: a 1.x release may add API and deprecate API, but code that compiled against an earlier 1.x release keeps compiling; removing or changing public API requires 2.0. There is deliberately no ABI promise: a binary built against one Aurora version or compiler is not guaranteed to link against another, so rebuild against the version you use. Internal headers, the renderer's GPU layout, and the reference Viewer are not part of the API. [ADR-0012](docs/adr/0012-source-compatibility-at-v1-0.md) records the decision and the rejected alternatives, and the [status page](docs/guide/status.md#api-stability) states the policy alongside the tested platforms.
 
 ## Scenes and assets
 
@@ -216,6 +217,7 @@ scripts/                 agent build, format, and worktree helpers
 cmake/                   CMake helper scripts (SPIR-V embedding)
 CMakePresets.json        configure, build, and test presets
 docs/                    ADRs, roadmap, milestone briefs, research notes, images
+docs/guide/              handbook: getting started, API, architecture, assets, status
 ```
 
 ## Math conventions

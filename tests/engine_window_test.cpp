@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "harness.hpp"
+#include "pixel_probe.hpp"
 #include "win32_test_utils.hpp"
 
 namespace {
@@ -193,7 +194,7 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
 AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     std::string error;
     const auto window = aurora::Window::create(
-        {.title = "Aurora environment test", .size = {320, 240}, .visible = false}, error);
+        {.title = "Aurora environment test", .size = {320, 240}, .visible = true}, error);
     CHECK(window != nullptr);
     if (window == nullptr) {
         return;
@@ -230,8 +231,49 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     // precompute.
     CHECK(engine->set_scene_environment_intensity(scene, 2.0F, error) == aurora::EngineStatus::Ok);
     CHECK(engine->set_scene_environment_rotation(scene, 1.25F, error) == aurora::EngineStatus::Ok);
-    // The scene path renders normally while the prepared maps are attached.
-    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // The Environment adds the skybox pass between shadow and opaque, and the
+    // GPU timing snapshot reports it there.
+    const aurora::GpuTiming& environment_timing = engine->gpu_timing();
+    CHECK(environment_timing.available);
+    CHECK_EQ(environment_timing.passes.size(), std::size_t{4});
+    if (environment_timing.passes.size() == 4) {
+        CHECK_STR_EQ(environment_timing.passes[0].name, "shadow");
+        CHECK_STR_EQ(environment_timing.passes[1].name, "skybox");
+        CHECK_STR_EQ(environment_timing.passes[2].name, "opaque");
+        CHECK_STR_EQ(environment_timing.passes[3].name, "tonemap");
+    }
+
+    // Captures the background above the centred red quad once the compositor
+    // has settled on a stable image.
+    using Sample = aurora::test::WindowCapture::Sample;
+    const auto capture_pixel = [&]() -> std::optional<Sample> {
+        aurora::test::WindowCapture capture;
+        if (!aurora::test::capture_win32_window(*window, capture)) {
+            return std::nullopt;
+        }
+        return capture.sample(0.08, 0.08);
+    };
+    const std::optional<Sample> sky_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, std::optional<Sample>{});
+    CHECK(sky_pixel.has_value());
+
+    // Intensity scales the Skybox without rerunning the precompute.
+    CHECK(engine->set_scene_environment_intensity(scene, 0.5F, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<Sample> dim_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, sky_pixel);
+    CHECK(dim_pixel.has_value());
+    if (sky_pixel.has_value() && dim_pixel.has_value()) {
+        CHECK(aurora::test::pixel_distance(*sky_pixel, *dim_pixel) > 20);
+        CHECK(aurora::test::pixel_level(*dim_pixel) < aurora::test::pixel_level(*sky_pixel));
+    }
+    CHECK(engine->set_scene_environment_intensity(scene, 2.0F, error) == aurora::EngineStatus::Ok);
 
     // A second load replaces the Environment: the new handle differs and the
     // previous one no longer matches the Scene.
@@ -263,19 +305,51 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     CHECK(engine->environment(scene) == replacement);
 
     // Clearing detaches and invalidates the handle; clearing again is a no-op.
+    // The background then returns to the clear colour the skybox replaced.
     CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
     CHECK_STR_EQ(error, "");
     CHECK(!engine->environment(scene));
     CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
-    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<Sample> clear_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, sky_pixel);
+    CHECK(clear_pixel.has_value());
+    if (sky_pixel.has_value() && clear_pixel.has_value()) {
+        CHECK(aurora::test::pixel_distance(*sky_pixel, *clear_pixel) > 20);
+    }
 
-    // Reattaching after a clear issues a fresh handle.
+    // Reattaching after a clear issues a fresh handle, and the skybox survives
+    // a swapchain recreation.
     aurora::EnvironmentHandle reattached;
     CHECK(engine->load_environment(scene, fixture.string(), reattached, error) ==
           aurora::EngineStatus::Ok);
     CHECK(reattached != environment);
     CHECK(reattached != replacement);
     CHECK(engine->environment(scene) == reattached);
+
+    const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 500, 400);
+    CHECK(resized.width > 0 && resized.height > 0);
+    CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    // The recreated swapchain still shows the Skybox rather than the clear
+    // colour, and the timing snapshot still names its pass.
+    const std::optional<Sample> resized_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, clear_pixel);
+    CHECK(resized_pixel.has_value());
+    if (clear_pixel.has_value() && resized_pixel.has_value()) {
+        CHECK(aurora::test::pixel_distance(*clear_pixel, *resized_pixel) > 20);
+    }
+    bool skybox_after_resize = false;
+    for (const aurora::GpuPassTiming& pass : engine->gpu_timing().passes) {
+        if (pass.name == "skybox") {
+            skybox_after_resize = true;
+        }
+    }
+    CHECK(skybox_after_resize);
 
     // Scene destruction releases the Environment and makes its Scene handle
     // stale.

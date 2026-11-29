@@ -1415,6 +1415,15 @@ bool SceneRenderer::prepare_frame(std::uint64_t scene_id, const asset::LoadedSce
         projection = perspective(camera_node.camera.yfov, aspect, near_plane, far_plane);
     }
 
+    state.camera_ready = true;
+    state.camera.world = camera_world;
+    state.camera.orthographic = camera_node.camera.orthographic;
+    if (!camera_node.camera.orthographic) {
+        const float tan_half_fov = std::tan(camera_node.camera.yfov * 0.5F);
+        state.camera.tan_half_fov_y = tan_half_fov;
+        state.camera.tan_half_fov_x = tan_half_fov * aspect;
+    }
+
     FrameUniforms uniforms{};
     uniforms.view = view;
     uniforms.projection = projection;
@@ -1495,6 +1504,13 @@ bool SceneRenderer::prepare_frame(std::uint64_t scene_id, const asset::LoadedSce
 
 bool SceneRenderer::shadows_enabled(std::uint32_t frame_index) const noexcept {
     return frame_index < kFramesInFlight && frame_state_[frame_index].shadows;
+}
+
+const SkyboxCamera* SceneRenderer::skybox_camera(std::uint32_t frame_index) const noexcept {
+    if (frame_index >= kFramesInFlight || !frame_state_[frame_index].camera_ready) {
+        return nullptr;
+    }
+    return &frame_state_[frame_index].camera;
 }
 
 bool SceneRenderer::render_shadow(VkCommandBuffer command_buffer, std::uint64_t scene_id,

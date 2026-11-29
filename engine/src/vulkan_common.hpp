@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -62,6 +63,23 @@ inline std::string vk_result_name(VkResult result) {
 
 inline std::string vk_failure(const char* operation, VkResult result) {
     return std::string(operation) + " failed: " + vk_result_name(result);
+}
+
+// Creates a shader module from embedded SPIR-V, reporting failures with the
+// Vulkan call name. Returns VK_NULL_HANDLE on failure.
+inline VkShaderModule create_shader_module(VkDevice device, const std::uint8_t* code,
+                                           std::size_t size, std::string& error) {
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = size;
+    info.pCode = reinterpret_cast<const std::uint32_t*>(code);
+    VkShaderModule module = VK_NULL_HANDLE;
+    const VkResult result = vkCreateShaderModule(device, &info, nullptr, &module);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateShaderModule", result);
+        return VK_NULL_HANDLE;
+    }
+    return module;
 }
 
 // The first memory type satisfying both masks, or max uint32_t when none does.

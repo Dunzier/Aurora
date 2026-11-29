@@ -12,6 +12,7 @@
 #include "asset/loader.hpp"
 #include "cascade.hpp"
 #include "frame_graph.hpp"
+#include "skybox.hpp"
 
 namespace aurora::detail {
 
@@ -75,6 +76,10 @@ public:
     // Whether the prepared frame has a shadow-casting light.
     [[nodiscard]] bool shadows_enabled(std::uint32_t frame_index) const noexcept;
 
+    // The prepared frame's camera for the skybox's view-ray reconstruction, or
+    // nullptr when the frame has no usable active camera.
+    [[nodiscard]] const SkyboxCamera* skybox_camera(std::uint32_t frame_index) const noexcept;
+
     // Records all four shadow-map layers. The frame's uniforms must already be
     // prepared.
     [[nodiscard]] bool render_shadow(VkCommandBuffer command_buffer, std::uint64_t scene_id,
@@ -137,6 +142,8 @@ private:
 
     struct FrameState {
         bool shadows = false;
+        bool camera_ready = false;
+        SkyboxCamera camera;
         std::vector<Mat4> world;
     };
 

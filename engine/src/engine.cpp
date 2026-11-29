@@ -483,7 +483,8 @@ EngineStatus Engine::render_scene(SceneHandle scene, std::string& error) {
         error = "invalid scene handle";
         return EngineStatus::InvalidArgument;
     }
-    return render_scene_data(scene.value_, data->data, data->exposure, error);
+    return render_scene_data(scene.value_, data->data, data->exposure, data->environment_intensity,
+                             data->environment_rotation, error);
 }
 
 bool Engine::is_initialized() const noexcept {
@@ -504,8 +505,8 @@ void Engine::release_environment(std::uint64_t) noexcept {}
 
 void Engine::release_scene(std::uint64_t) noexcept {}
 
-EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&, float,
-                                       std::string& error) {
+EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&, float, float,
+                                       float, std::string& error) {
     error = "this engine backend cannot render scenes";
     return EngineStatus::UnsupportedPlatform;
 }

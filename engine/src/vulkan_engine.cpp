@@ -15,6 +15,7 @@
 #include "asset/loader.hpp"
 #include "frame_graph.hpp"
 #include "ibl.hpp"
+#include "skybox.hpp"
 #include "vulkan_common.hpp"
 #include "vulkan_scene.hpp"
 #include "vulkan_surface.hpp"
@@ -336,6 +337,8 @@ private:
     void release_scene(std::uint64_t scene_id) noexcept override;
     [[nodiscard]] EngineStatus render_scene_data(std::uint64_t scene_id,
                                                  const asset::LoadedScene& scene, float exposure,
+                                                 float environment_intensity,
+                                                 float environment_rotation,
                                                  std::string& error) override;
     void shutdown_impl() noexcept override;
 
@@ -347,14 +350,18 @@ private:
     // (the frame pauses), or VulkanError when recreation failed.
     [[nodiscard]] std::optional<EngineStatus> ensure_swapchain_for_frame(std::string& error);
     [[nodiscard]] EngineStatus render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
-                                           float exposure, std::string& error);
+                                           float exposure, float environment_intensity,
+                                           float environment_rotation, std::string& error);
     [[nodiscard]] bool record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
                                             const asset::LoadedScene* scene, float exposure,
+                                            float environment_intensity, float environment_rotation,
                                             std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
     static_assert(kFramesInFlight == GpuTimingRecorder::kFramesInFlight,
                   "GPU timing keeps one query set per frame in flight");
+    static_assert(kFramesInFlight == SkyboxRenderer::kFramesInFlight,
+                  "the skybox keeps one descriptor set per frame in flight");
 
     bool initialized_ = false;
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
@@ -377,6 +384,7 @@ private:
     GraphResourcePool graph_resources_;
     SceneRenderer scene_renderer_;
     EnvironmentBaker environment_baker_;
+    SkyboxRenderer skybox_renderer_;
     ToneMapper tone_mapper_;
     GpuTimingRecorder gpu_timing_;
 };
@@ -515,6 +523,10 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
     if (!environment_baker_.create(physical_device_, device_, queue_, queue_family_, error)) {
         return fail_initialize();
     }
+    if (!skybox_renderer_.create(device_, graph_resources_.hdr_format(),
+                                 graph_resources_.depth_format(), error)) {
+        return fail_initialize();
+    }
 
     device_info_.name = candidate.properties.deviceName;
     device_info_.type = device_type_from(candidate.properties.deviceType);
@@ -560,6 +572,7 @@ std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string
 
 bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
                                         const asset::LoadedScene* scene, float exposure,
+                                        float environment_intensity, float environment_rotation,
                                         std::string& error) {
     constexpr float kClearRed = 0.05F;
     constexpr float kClearGreen = 0.07F;
@@ -617,6 +630,12 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         return false;
     }
     const bool shadows = draws_scene && scene_renderer_.shadows_enabled(current_frame_);
+    const VkImageView environment_view =
+        draws_scene ? environment_baker_.environment_view(scene_id) : VK_NULL_HANDLE;
+    const SkyboxCamera* frame_camera =
+        draws_scene ? scene_renderer_.skybox_camera(current_frame_) : nullptr;
+    const bool skybox = environment_view != VK_NULL_HANDLE && frame_camera != nullptr;
+    const SkyboxCamera skybox_camera = skybox ? *frame_camera : SkyboxCamera{};
 
     if (draws_scene) {
         images.push_back(graph_resources_.hdr());
@@ -681,6 +700,12 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     // draws over it and tone mapping resolves the frame to the swapchain.
     GraphAttachment hdr_attachment = clear_attachment;
     hdr_attachment.image_index = kHdrImage;
+    // A skybox pass clears and paints the Skybox first, so the opaque pass
+    // loads it instead of clearing it away.
+    GraphAttachment opaque_hdr_attachment = hdr_attachment;
+    if (skybox) {
+        opaque_hdr_attachment.load = VK_ATTACHMENT_LOAD_OP_LOAD;
+    }
 
     // Tone mapping covers every swapchain pixel, so its contents are
     // discarded rather than cleared.
@@ -708,6 +733,36 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         graph_passes.push_back(std::move(shadow_pass));
     }
 
+    if (skybox) {
+        PassDesc skybox_desc;
+        skybox_desc.name = "skybox";
+        skybox_desc.writes.push_back(
+            {kHdrImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        // The depth clear and depth test are internal to the skybox pass; the
+        // opaque pass clears depth again for its own draws.
+        skybox_desc.writes.push_back(
+            {kDepthImage, graph_resources_.depth_layout(), kDepthStage, kDepthAccess});
+        GraphAttachment skybox_depth;
+        skybox_depth.image_index = kDepthImage;
+        skybox_depth.layout = graph_resources_.depth_layout();
+        skybox_depth.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        skybox_depth.store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        skybox_depth.clear_value.depthStencil = {1.0F, 0};
+
+        GraphPass skybox_pass;
+        skybox_pass.color = hdr_attachment;
+        skybox_pass.depth = skybox_depth;
+        skybox_pass.record = [this, environment_view, skybox_camera, environment_intensity,
+                              environment_rotation,
+                              extent](VkCommandBuffer command_buffer, std::string& record_error) {
+            return skybox_renderer_.render(command_buffer, current_frame_, environment_view,
+                                           skybox_camera, environment_intensity,
+                                           environment_rotation, extent, record_error);
+        };
+        pass_descs.push_back(std::move(skybox_desc));
+        graph_passes.push_back(std::move(skybox_pass));
+    }
+
     PassDesc pass_desc;
     GraphPass pass;
     if (draws_scene) {
@@ -727,7 +782,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         depth_attachment.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth_attachment.store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth_attachment.clear_value.depthStencil = {1.0F, 0};
-        pass.color = hdr_attachment;
+        pass.color = opaque_hdr_attachment;
         pass.depth = depth_attachment;
         pass.record = [this, scene_id, scene, extent](VkCommandBuffer command_buffer,
                                                       std::string& record_error) {
@@ -810,11 +865,12 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
     }
-    return render_impl(0, nullptr, 1.0F, error);
+    return render_impl(0, nullptr, 1.0F, 1.0F, 0.0F, error);
 }
 
 EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
-                                       float exposure, std::string& error) {
+                                       float exposure, float environment_intensity,
+                                       float environment_rotation, std::string& error) {
     if (minimized_) {
         return EngineStatus::Ok;
     }
@@ -871,7 +927,8 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
         return EngineStatus::VulkanError;
     }
 
-    if (!record_frame_command(image_index, scene_id, scene, exposure, error)) {
+    if (!record_frame_command(image_index, scene_id, scene, exposure, environment_intensity,
+                              environment_rotation, error)) {
         return EngineStatus::VulkanError;
     }
     const VkCommandBuffer command_buffer = command_buffers_[current_frame_];
@@ -925,8 +982,10 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
 
 EngineStatus VulkanEngine::render_scene_data(std::uint64_t scene_id,
                                              const asset::LoadedScene& scene, float exposure,
-                                             std::string& error) {
-    return render_impl(scene_id, &scene, exposure, error);
+                                             float environment_intensity,
+                                             float environment_rotation, std::string& error) {
+    return render_impl(scene_id, &scene, exposure, environment_intensity, environment_rotation,
+                       error);
 }
 
 EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
@@ -997,6 +1056,7 @@ void VulkanEngine::shutdown_impl() noexcept {
     gpu_timing_.destroy(device_);
     scene_renderer_.destroy(device_);
     environment_baker_.destroy(device_);
+    skybox_renderer_.destroy(device_);
     tone_mapper_.destroy(device_);
     graph_resources_.destroy(device_);
     if (device_ != VK_NULL_HANDLE) {

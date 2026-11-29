@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 
 // Asks an X11 window to close through WM_DELETE_WINDOW, as a window manager
 // does when the user clicks the close button.
@@ -31,6 +33,51 @@ inline bool wait_viewable(Display* display, ::Window window) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return false;
+}
+
+// A sampled X11 window pixel, one 8-bit channel per component.
+struct X11Pixel {
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+};
+
+// Expands a masked channel to 0..255.
+inline int x11_channel(unsigned long pixel, unsigned long mask) {
+    if (mask == 0) {
+        return 0;
+    }
+    unsigned int shift = 0;
+    while (((mask >> shift) & 1UL) == 0UL) {
+        ++shift;
+    }
+    const unsigned long maximum = mask >> shift;
+    return static_cast<int>(((pixel & mask) >> shift) * 255UL / maximum);
+}
+
+// Captures one client-relative pixel from a mapped X11 window.
+[[nodiscard]] inline bool capture_x11_pixel(Display* display, ::Window window, double x_fraction,
+                                            double y_fraction, X11Pixel& pixel) {
+    XWindowAttributes attributes{};
+    if (XGetWindowAttributes(display, window, &attributes) == 0 || attributes.width <= 0 ||
+        attributes.height <= 0) {
+        return false;
+    }
+    XImage* image = XGetImage(display, window, 0, 0, static_cast<unsigned int>(attributes.width),
+                              static_cast<unsigned int>(attributes.height), AllPlanes, ZPixmap);
+    if (image == nullptr) {
+        return false;
+    }
+    const int x = std::clamp(static_cast<int>(static_cast<double>(attributes.width) * x_fraction),
+                             0, attributes.width - 1);
+    const int y = std::clamp(static_cast<int>(static_cast<double>(attributes.height) * y_fraction),
+                             0, attributes.height - 1);
+    const unsigned long value = XGetPixel(image, x, y);
+    pixel.red = x11_channel(value, image->red_mask);
+    pixel.green = x11_channel(value, image->green_mask);
+    pixel.blue = x11_channel(value, image->blue_mask);
+    XDestroyImage(image);
+    return true;
 }
 
 // Resizes the window and waits for the server to report the new client size.

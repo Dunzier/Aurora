@@ -107,21 +107,6 @@ std::uint16_t float_to_half(float value) noexcept {
     return static_cast<std::uint16_t>(result);
 }
 
-VkShaderModule create_shader_module(VkDevice device, const std::uint8_t* code, std::size_t size,
-                                    std::string& error) {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = size;
-    info.pCode = reinterpret_cast<const std::uint32_t*>(code);
-    VkShaderModule module = VK_NULL_HANDLE;
-    const VkResult result = vkCreateShaderModule(device, &info, nullptr, &module);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkCreateShaderModule", result);
-        return VK_NULL_HANDLE;
-    }
-    return module;
-}
-
 bool format_supports(VkPhysicalDevice physical_device, VkFormat format,
                      VkFormatFeatureFlags required) {
     VkFormatProperties properties{};
@@ -1076,6 +1061,11 @@ void EnvironmentBaker::destroy_pipelines() noexcept {
     brdf_pipeline_ = VK_NULL_HANDLE;
     textured_layout_ = VK_NULL_HANDLE;
     lut_layout_ = VK_NULL_HANDLE;
+}
+
+VkImageView EnvironmentBaker::environment_view(std::uint64_t scene_id) const noexcept {
+    const auto iterator = prepared_.find(scene_id);
+    return iterator == prepared_.end() ? VK_NULL_HANDLE : iterator->second.environment.view;
 }
 
 void EnvironmentBaker::release(std::uint64_t scene_id) noexcept {

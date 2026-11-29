@@ -13,9 +13,9 @@
 namespace aurora::detail {
 
 // Prepares the GPU maps the image-based-lighting path samples: a 512x512
-// Environment cubemap with mips, a 32x32 Irradiance cubemap, a 128x128 GGX
-// Prefiltered environment cubemap across roughness mips, and one engine-wide
-// 128x128 RG16F BRDF LUT.
+// Environment map with mips, a 32x32 Irradiance map, a 128x128 GGX Prefiltered
+// environment map across roughness mips, and one engine-wide 128x128 RG16F
+// BRDF LUT.
 //
 // The precompute runs as one-off command submissions outside the frame graph
 // and blocks until its fence signals. The BRDF LUT is built on the first load
@@ -49,6 +49,10 @@ public:
     // Logs the precompute duration on success.
     [[nodiscard]] bool bake(std::uint64_t scene_id, const asset::FloatImage& image,
                             std::string& error);
+
+    // The prepared Environment cubemap view for a Scene, or VK_NULL_HANDLE
+    // when the Scene has no Environment.
+    [[nodiscard]] VkImageView environment_view(std::uint64_t scene_id) const noexcept;
 
     // Releases one Scene's prepared maps.
     void release(std::uint64_t scene_id) noexcept;

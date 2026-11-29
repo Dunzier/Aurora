@@ -413,6 +413,109 @@ AURORA_TEST(frame_plan_orders_tonemap_after_opaque_and_transitions_the_hdr_targe
     }
 }
 
+AURORA_TEST(frame_plan_orders_skybox_before_opaque_and_transitions_the_hdr_target) {
+    ImageDesc swapchain;
+    swapchain.name = "swapchain";
+    swapchain.format = VK_FORMAT_B8G8R8A8_SRGB;
+    swapchain.extent = {1280, 720};
+    swapchain.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+    ImageDesc hdr;
+    hdr.name = "hdr";
+    hdr.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    hdr.extent = {1280, 720};
+    hdr.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    // A previous frame left the target readable by the tone-mapping pass.
+    hdr.initial_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    hdr.initial_stage = kFragmentReadStage;
+    hdr.initial_access = kSampledReadAccess;
+
+    ImageDesc depth;
+    depth.name = "depth";
+    depth.format = VK_FORMAT_D32_SFLOAT;
+    depth.extent = {1280, 720};
+    depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    depth.initial_layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+
+    ImageDesc shadow = depth;
+    shadow.name = "shadow";
+    shadow.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    // The skybox and opaque passes both write the HDR target; the writer order
+    // is their declaration order, so the background is painted before the
+    // scene. The skybox's depth use is a write so it cannot be ordered after
+    // the opaque pass by a read dependency.
+    PassDesc shadow_pass = pass("shadow");
+    shadow_pass.writes.push_back(depth_write(3));
+
+    PassDesc skybox = pass("skybox");
+    skybox.writes.push_back(color_write(1));
+    skybox.writes.push_back(depth_write(2));
+
+    PassDesc opaque = pass("opaque");
+    opaque.reads.push_back(sampled_read(3));
+    opaque.writes.push_back(color_write(1));
+    opaque.writes.push_back(depth_write(2));
+
+    PassDesc tonemap = pass("tonemap");
+    tonemap.reads.push_back(sampled_read(1));
+    tonemap.writes.push_back(color_write(0));
+
+    const std::vector<ImageDesc> images{swapchain, hdr, depth, shadow};
+    const std::vector<PassDesc> passes{shadow_pass, skybox, opaque, tonemap};
+    FramePlan plan;
+    std::string error;
+    CHECK(build_frame_plan(images, passes, plan, error));
+    CHECK_EQ(plan.passes.size(), std::size_t{4});
+    if (plan.passes.size() != 4) {
+        return;
+    }
+    CHECK_STR_EQ(plan.passes[0].name, "shadow");
+    CHECK_STR_EQ(plan.passes[1].name, "skybox");
+    CHECK_STR_EQ(plan.passes[2].name, "opaque");
+    CHECK_STR_EQ(plan.passes[3].name, "tonemap");
+
+    // The skybox waits for the previous frame's tone-map read; the opaque pass
+    // then waits for the skybox write so it can load the painted background.
+    const PlannedBarrier* hdr_before_skybox = find_barrier(plan.passes[1], 1);
+    const PlannedBarrier* hdr_before_opaque = find_barrier(plan.passes[2], 1);
+    const PlannedBarrier* depth_before_opaque = find_barrier(plan.passes[2], 2);
+    const PlannedBarrier* hdr_before_tonemap = find_barrier(plan.passes[3], 1);
+    CHECK(hdr_before_skybox != nullptr);
+    CHECK(hdr_before_opaque != nullptr);
+    CHECK(depth_before_opaque != nullptr);
+    CHECK(hdr_before_tonemap != nullptr);
+    if (hdr_before_skybox != nullptr) {
+        CHECK_EQ(hdr_before_skybox->old_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        CHECK_EQ(hdr_before_skybox->new_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(hdr_before_skybox->src_stage, kFragmentReadStage);
+        CHECK_EQ(hdr_before_skybox->src_access, kSampledReadAccess);
+        CHECK_EQ(hdr_before_skybox->dst_stage, kColorAttachmentStage);
+        CHECK_EQ(hdr_before_skybox->dst_access, kColorWriteAccess);
+    }
+    if (hdr_before_opaque != nullptr) {
+        CHECK_EQ(hdr_before_opaque->old_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(hdr_before_opaque->new_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(hdr_before_opaque->src_stage, kColorAttachmentStage);
+        CHECK_EQ(hdr_before_opaque->src_access, kColorWriteAccess);
+        CHECK_EQ(hdr_before_opaque->dst_stage, kColorAttachmentStage);
+        CHECK_EQ(hdr_before_opaque->dst_access, kColorWriteAccess);
+    }
+    if (depth_before_opaque != nullptr) {
+        CHECK_EQ(depth_before_opaque->old_layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(depth_before_opaque->new_layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(depth_before_opaque->src_stage, kDepthWriteStage);
+        CHECK_EQ(depth_before_opaque->src_access, kDepthWriteAccess);
+    }
+    if (hdr_before_tonemap != nullptr) {
+        CHECK_EQ(hdr_before_tonemap->old_layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        CHECK_EQ(hdr_before_tonemap->new_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        CHECK_EQ(hdr_before_tonemap->src_stage, kColorAttachmentStage);
+        CHECK_EQ(hdr_before_tonemap->dst_stage, kFragmentReadStage);
+        CHECK_EQ(hdr_before_tonemap->dst_access, kSampledReadAccess);
+    }
+}
+
 AURORA_TEST(frame_plan_rejects_an_undeclared_image) {
     PassDesc opaque = pass("opaque");
     opaque.reads.push_back(sampled_read(0));

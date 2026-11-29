@@ -96,6 +96,8 @@ aurora_embed_shader(engine/shaders/shadow.vert vert kShadowVertexShader SHADOW_V
 aurora_embed_shader(engine/shaders/shadow.frag frag kShadowFragmentShader SHADOW_FRAGMENT_HEADER)
 aurora_embed_shader(engine/shaders/tonemap.vert vert kTonemapVertexShader TONEMAP_VERTEX_HEADER)
 aurora_embed_shader(engine/shaders/tonemap.frag frag kTonemapFragmentShader TONEMAP_FRAGMENT_HEADER)
+aurora_embed_shader(engine/shaders/skybox.vert vert kSkyboxVertexShader SKYBOX_VERTEX_HEADER)
+aurora_embed_shader(engine/shaders/skybox.frag frag kSkyboxFragmentShader SKYBOX_FRAGMENT_HEADER)
 aurora_embed_shader(engine/shaders/ibl.vert vert kIblVertexShader IBL_VERTEX_HEADER)
 aurora_embed_shader(engine/shaders/ibl_equirect.frag frag kIblEquirectFragmentShader
     IBL_EQUIRECT_HEADER)
@@ -107,6 +109,7 @@ aurora_embed_shader(engine/shaders/ibl_brdf.frag frag kIblBrdfFragmentShader IBL
 add_custom_target(aurora_shaders DEPENDS ${SCENE_VERTEX_HEADER} ${SCENE_FRAGMENT_HEADER}
     ${SHADOW_VERTEX_HEADER} ${SHADOW_FRAGMENT_HEADER}
     ${TONEMAP_VERTEX_HEADER} ${TONEMAP_FRAGMENT_HEADER}
+    ${SKYBOX_VERTEX_HEADER} ${SKYBOX_FRAGMENT_HEADER}
     ${IBL_VERTEX_HEADER} ${IBL_EQUIRECT_HEADER} ${IBL_IRRADIANCE_HEADER}
     ${IBL_PREFILTER_HEADER} ${IBL_BRDF_HEADER})
 
@@ -136,6 +139,7 @@ add_library(aurora STATIC
     engine/src/scene_lights.cpp
     engine/src/scene_store.cpp
     engine/src/cascade.cpp
+    engine/src/skybox.cpp
     engine/src/tonemap.cpp
     engine/src/version.cpp
     engine/src/vulkan_engine.cpp

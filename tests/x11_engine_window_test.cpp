@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -10,6 +11,7 @@
 #include <X11/Xlib.h>
 
 #include "harness.hpp"
+#include "pixel_probe.hpp"
 #include "x11_test_utils.hpp"
 
 namespace {
@@ -169,7 +171,57 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_an_x11_window) {
     // precompute.
     CHECK(engine->set_scene_environment_intensity(scene, 2.0F, error) == aurora::EngineStatus::Ok);
     CHECK(engine->set_scene_environment_rotation(scene, 1.25F, error) == aurora::EngineStatus::Ok);
-    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+
+    // The Environment adds the skybox pass between shadow and opaque, and the
+    // GPU timing snapshot reports it there.
+    const aurora::GpuTiming& environment_timing = engine->gpu_timing();
+    CHECK(environment_timing.available);
+    CHECK_EQ(environment_timing.passes.size(), std::size_t{4});
+    if (environment_timing.passes.size() == 4) {
+        CHECK_STR_EQ(environment_timing.passes[0].name, "shadow");
+        CHECK_STR_EQ(environment_timing.passes[1].name, "skybox");
+        CHECK_STR_EQ(environment_timing.passes[2].name, "opaque");
+        CHECK_STR_EQ(environment_timing.passes[3].name, "tonemap");
+    }
+
+    Display* display = XOpenDisplay(nullptr);
+    CHECK(display != nullptr);
+    if (display == nullptr) {
+        engine->shutdown();
+        window->close();
+        return;
+    }
+    const auto xwindow = static_cast<::Window>(window->native_handle().value);
+
+    // Captures the background above the centred red quad once the server has
+    // settled on a stable image.
+    const auto capture_pixel = [&]() -> std::optional<X11Pixel> {
+        X11Pixel sample;
+        if (!capture_x11_pixel(display, xwindow, 0.08, 0.08, sample)) {
+            return std::nullopt;
+        }
+        return sample;
+    };
+    const std::optional<X11Pixel> sky_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, std::optional<X11Pixel>{});
+    CHECK(sky_pixel.has_value());
+
+    // Intensity scales the Skybox without rerunning the precompute.
+    CHECK(engine->set_scene_environment_intensity(scene, 0.5F, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<X11Pixel> dim_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, sky_pixel);
+    CHECK(dim_pixel.has_value());
+    if (sky_pixel.has_value() && dim_pixel.has_value()) {
+        CHECK(aurora::test::pixel_distance(*sky_pixel, *dim_pixel) > 20);
+        CHECK(aurora::test::pixel_level(*dim_pixel) < aurora::test::pixel_level(*sky_pixel));
+    }
+    CHECK(engine->set_scene_environment_intensity(scene, 2.0F, error) == aurora::EngineStatus::Ok);
 
     // A second load replaces the Environment: the new handle differs and the
     // previous one no longer matches the Scene.
@@ -201,19 +253,50 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_an_x11_window) {
     CHECK(engine->environment(scene) == replacement);
 
     // Clearing detaches and invalidates the handle; clearing again is a no-op.
+    // The background then returns to the clear colour the skybox replaced.
     CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
     CHECK_STR_EQ(error, "");
     CHECK(!engine->environment(scene));
     CHECK(engine->clear_scene_environment(scene, error) == aurora::EngineStatus::Ok);
-    CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    const std::optional<X11Pixel> clear_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, sky_pixel);
+    CHECK(clear_pixel.has_value());
+    if (sky_pixel.has_value() && clear_pixel.has_value()) {
+        CHECK(aurora::test::pixel_distance(*sky_pixel, *clear_pixel) > 20);
+    }
 
-    // Reattaching after a clear issues a fresh handle.
+    // Reattaching after a clear issues a fresh handle, and the skybox survives
+    // a swapchain recreation.
     aurora::EnvironmentHandle reattached;
     CHECK(engine->load_environment(scene, fixture.string(), reattached, error) ==
           aurora::EngineStatus::Ok);
     CHECK(reattached != environment);
     CHECK(reattached != replacement);
     CHECK(engine->environment(scene) == reattached);
+
+    CHECK(resize_x11_window(display, xwindow, 500, 400));
+    CHECK(engine->resize({500, 400}, error) == aurora::EngineStatus::Ok);
+    for (int frame = 0; frame < kFramesPerSize; ++frame) {
+        CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+    }
+    // The recreated swapchain still shows the Skybox rather than the clear
+    // colour, and the timing snapshot still names its pass.
+    const std::optional<X11Pixel> resized_pixel =
+        aurora::test::wait_for_settled_pixel(capture_pixel, clear_pixel);
+    CHECK(resized_pixel.has_value());
+    if (clear_pixel.has_value() && resized_pixel.has_value()) {
+        CHECK(aurora::test::pixel_distance(*clear_pixel, *resized_pixel) > 20);
+    }
+    bool skybox_after_resize = false;
+    for (const aurora::GpuPassTiming& pass : engine->gpu_timing().passes) {
+        if (pass.name == "skybox") {
+            skybox_after_resize = true;
+        }
+    }
+    CHECK(skybox_after_resize);
 
     CHECK(engine->destroy_scene(scene, error) == aurora::EngineStatus::Ok);
     CHECK(!engine->environment(scene));
@@ -232,6 +315,7 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_an_x11_window) {
     CHECK(!engine->environment(other));
 
     window->close();
+    XCloseDisplay(display);
 }
 
 AURORA_TEST(engine_resizes_on_an_x11_window) {

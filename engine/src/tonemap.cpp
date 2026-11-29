@@ -13,21 +13,6 @@ namespace {
 
 constexpr std::uint32_t kSrgbTransferConstant = 0;
 
-VkShaderModule create_module(VkDevice device, const std::uint8_t* code, std::size_t size,
-                             std::string& error) {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = size;
-    info.pCode = reinterpret_cast<const std::uint32_t*>(code);
-    VkShaderModule module = VK_NULL_HANDLE;
-    const VkResult result = vkCreateShaderModule(device, &info, nullptr, &module);
-    if (result != VK_SUCCESS) {
-        error = vk_failure("vkCreateShaderModule", result);
-        return VK_NULL_HANDLE;
-    }
-    return module;
-}
-
 }  // namespace
 
 bool ToneMapper::create(VkDevice device, VkFormat color_format, VkImageView hdr_view,
@@ -245,12 +230,12 @@ bool ToneMapper::create_pipeline(std::string& error) {
     }
 
     VkShaderModule vertex_module =
-        create_module(device_, kTonemapVertexShader, kTonemapVertexShaderSize, error);
+        create_shader_module(device_, kTonemapVertexShader, kTonemapVertexShaderSize, error);
     if (vertex_module == VK_NULL_HANDLE) {
         return false;
     }
     VkShaderModule fragment_module =
-        create_module(device_, kTonemapFragmentShader, kTonemapFragmentShaderSize, error);
+        create_shader_module(device_, kTonemapFragmentShader, kTonemapFragmentShaderSize, error);
     if (fragment_module == VK_NULL_HANDLE) {
         vkDestroyShaderModule(device_, vertex_module, nullptr);
         return false;

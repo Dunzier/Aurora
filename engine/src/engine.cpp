@@ -11,6 +11,7 @@
 
 #include "asset/image.hpp"
 #include "asset/loader.hpp"
+#include "asset/quaternion.hpp"
 #include "scene_store.hpp"
 #include "vulkan_engine.hpp"
 
@@ -66,10 +67,45 @@ bool mesh_belongs_to(const detail::SceneStore& store, std::uint64_t scene_id,
     return data != nullptr && detail::SceneStore::mesh_of(mesh_value) < data->data.meshes.size();
 }
 
-// The stored node the handle pair refers to, or nullptr with a descriptive
-// error.
-asset::LoadedNode* node_in_scene(detail::SceneStore& store, std::uint64_t scene_value,
-                                 std::uint64_t node_value, std::string& error) {
+// The world matrix of one node, composed from its local TRS and its parents.
+// The parent chain is walked from the node upward; the scene data cannot
+// contain parent cycles.
+Mat4 node_world_matrix(const detail::SceneData& data, std::size_t index) {
+    Mat4 world = data.data.nodes[index].local.matrix();
+    int parent = data.data.nodes[index].parent;
+    while (parent >= 0 && static_cast<std::size_t>(parent) < data.data.nodes.size()) {
+        const asset::LoadedNode& parent_node = data.data.nodes[static_cast<std::size_t>(parent)];
+        world = parent_node.local.matrix() * world;
+        parent = parent_node.parent;
+    }
+    return world;
+}
+
+// The translation, rotation, and scale a matrix applies, for an affine matrix
+// without shear. A zero scale component leaves the rotation as identity.
+Transform transform_from_matrix(const Mat4& matrix) {
+    Transform result;
+    const Vec3 column_0 = matrix[0].xyz();
+    const Vec3 column_1 = matrix[1].xyz();
+    const Vec3 column_2 = matrix[2].xyz();
+    const float scale_x = column_0.length();
+    const float scale_y = column_1.length();
+    const float scale_z = column_2.length();
+    result.translation = matrix[3].xyz();
+    result.scale = {scale_x, scale_y, scale_z};
+    if (scale_x > 1e-6F && scale_y > 1e-6F && scale_z > 1e-6F) {
+        result.rotation = asset::quaternion_from_columns(
+            {column_0.x / scale_x, column_0.y / scale_x, column_0.z / scale_x},
+            {column_1.x / scale_y, column_1.y / scale_y, column_1.z / scale_y},
+            {column_2.x / scale_z, column_2.y / scale_z, column_2.z / scale_z});
+    }
+    return result;
+}
+
+// The stored scene and node index a handle pair refers to, or nullptr with a
+// descriptive error.
+detail::SceneData* node_scene(detail::SceneStore& store, std::uint64_t scene_value,
+                              std::uint64_t node_value, std::size_t& index, std::string& error) {
     detail::SceneData* data = find_scene(store, scene_value);
     if (data == nullptr) {
         error = "invalid scene handle";
@@ -79,7 +115,17 @@ asset::LoadedNode* node_in_scene(detail::SceneStore& store, std::uint64_t scene_
         error = "the node handle is invalid, stale, or belongs to a different scene";
         return nullptr;
     }
-    return &data->data.nodes[detail::SceneStore::node_of(node_value)];
+    index = detail::SceneStore::node_of(node_value);
+    return data;
+}
+
+// The stored node the handle pair refers to, or nullptr with a descriptive
+// error.
+asset::LoadedNode* node_in_scene(detail::SceneStore& store, std::uint64_t scene_value,
+                                 std::uint64_t node_value, std::string& error) {
+    std::size_t index = 0;
+    detail::SceneData* data = node_scene(store, scene_value, node_value, index, error);
+    return data == nullptr ? nullptr : &data->data.nodes[index];
 }
 
 }  // namespace
@@ -414,6 +460,36 @@ EngineStatus Engine::set_node_transform(SceneHandle scene, NodeHandle node,
         return EngineStatus::InvalidArgument;
     }
     data->data.nodes[index].local = transform;
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::node_world_transform(SceneHandle scene, NodeHandle node, Transform& transform,
+                                          std::string& error) {
+    error.clear();
+    std::size_t index = 0;
+    detail::SceneData* data = node_scene(*scenes_, scene.value_, node.value_, index, error);
+    if (data == nullptr) {
+        return EngineStatus::InvalidArgument;
+    }
+    transform = transform_from_matrix(node_world_matrix(*data, index));
+    return EngineStatus::Ok;
+}
+
+EngineStatus Engine::set_node_world_transform(SceneHandle scene, NodeHandle node,
+                                              const Transform& transform, std::string& error) {
+    error.clear();
+    std::size_t index = 0;
+    detail::SceneData* data = node_scene(*scenes_, scene.value_, node.value_, index, error);
+    if (data == nullptr) {
+        return EngineStatus::InvalidArgument;
+    }
+    Mat4 parent_world;
+    const int parent = data->data.nodes[index].parent;
+    if (parent >= 0 && static_cast<std::size_t>(parent) < data->data.nodes.size()) {
+        parent_world = node_world_matrix(*data, static_cast<std::size_t>(parent));
+    }
+    const Mat4 local = parent_world.inverse_affine() * transform.matrix();
+    data->data.nodes[index].local = transform_from_matrix(local);
     return EngineStatus::Ok;
 }
 

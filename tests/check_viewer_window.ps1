@@ -489,22 +489,25 @@ $runDirectory = if ($WorkingDirectory) { $WorkingDirectory } else { Split-Path $
 try {
     if ($Mode -eq "ibl") {
         # The direct-light run establishes the floor reference the Environment
-        # run must brighten.
-        $direct = Invoke-ViewerRun -ViewerArguments @($Scene, "--environment", "none") `
-            -SceneMode "ibl-none" -RunDirectory $runDirectory
+        # run must brighten. Both disable orbit so the sampled pixels are
+        # deterministic.
+        $direct = Invoke-ViewerRun -ViewerArguments @($Scene, "--environment", "none",
+            "--no-orbit") -SceneMode "ibl-none" -RunDirectory $runDirectory
         if ($null -eq $direct) { throw "The direct-light IBL run captured no floor sample" }
-        [void](Invoke-ViewerRun -ViewerArguments @($Scene, "--environment", $Environment) `
-            -SceneMode "ibl-sky" -ReferenceFloor $direct -RunDirectory $runDirectory)
+        [void](Invoke-ViewerRun -ViewerArguments @($Scene, "--environment", $Environment,
+            "--no-orbit") -SceneMode "ibl-sky" -ReferenceFloor $direct -RunDirectory $runDirectory)
         Write-Output "The IBL fixture passed with and without the Environment"
     }
     elseif ($Mode -eq "showcase") {
+        # The no-argument launch keeps the auto-orbit enabled.
         [void](Invoke-ViewerRun -ViewerArguments @() -SceneMode "showcase" -RunDirectory $runDirectory)
         Write-Output "The bundled showcase passed with no arguments"
     }
     else {
         # The solid acceptance runs at one sample, the pre-MSAA path; the other
         # modes run the default 4x, so both counts are validated end to end.
-        $viewerArguments = @($Scene, "--environment", "none")
+        # Orbit is disabled so the sampled pixels are deterministic.
+        $viewerArguments = @($Scene, "--environment", "none", "--no-orbit")
         if ($Mode -eq "solid") {
             $viewerArguments += @("--msaa", "1")
         }

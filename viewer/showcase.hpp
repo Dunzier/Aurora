@@ -26,4 +26,10 @@ inline constexpr SceneSettings kShowcaseSettings{
     .bloom_intensity = 0.5f,
 };
 
+// The focus distance auto-orbit uses, tuned on the Showcase's authored
+// camera-to-target distance (its floor centre at y = 1). An orbited scene of
+// any kind places its focus point this far ahead of the authored camera and
+// turns about +Y through it, preserving the authored elevation and radius.
+inline constexpr float kOrbitFocusDistance = 7.9445595f;
+
 }  // namespace aurora::viewer

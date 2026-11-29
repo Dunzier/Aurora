@@ -114,6 +114,91 @@ AURORA_TEST(msaa_samples_are_validated_and_set_before_initialize) {
     engine->shutdown();
 }
 
+AURORA_TEST(node_world_transforms_compose_parents_and_accept_world_writes) {
+    std::string error;
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        return;
+    }
+
+    aurora::SceneHandle scene;
+    CHECK(engine->create_scene(scene, error) == aurora::EngineStatus::Ok);
+    aurora::NodeHandle root;
+    CHECK(engine->create_node(scene, {}, root, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->set_node_transform(scene, root,
+                                     aurora::Transform{.translation = {1.0F, 0.0F, 0.0F}},
+                                     error) == aurora::EngineStatus::Ok);
+    aurora::NodeHandle child;
+    CHECK(engine->create_node(scene, root, child, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->set_node_transform(scene, child,
+                                     aurora::Transform{.translation = {0.0F, 2.0F, 0.0F}},
+                                     error) == aurora::EngineStatus::Ok);
+
+    // The child's world transform composes its parent's translation.
+    aurora::Transform world;
+    CHECK(engine->node_world_transform(scene, child, world, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_NEAR(world.translation.x, 1.0, 1e-6);
+    CHECK_NEAR(world.translation.y, 2.0, 1e-6);
+    CHECK_NEAR(world.translation.z, 0.0, 1e-6);
+
+    // Writing a world transform stores the matching local transform, so the
+    // parent chain still applies afterwards.
+    const aurora::Quat quarter_turn =
+        aurora::Quat::from_axis_angle({0.0F, 1.0F, 0.0F}, 1.57079632679F);
+    const aurora::Transform desired{.translation = {3.0F, 4.0F, 0.0F}, .rotation = quarter_turn};
+    CHECK(engine->set_node_world_transform(scene, child, desired, error) ==
+          aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(engine->node_world_transform(scene, child, world, error) == aurora::EngineStatus::Ok);
+    CHECK_NEAR(world.translation.x, 3.0, 1e-5);
+    CHECK_NEAR(world.translation.y, 4.0, 1e-5);
+    CHECK_NEAR(world.translation.z, 0.0, 1e-5);
+    const aurora::Vec3 rotated_x = world.rotation.rotate({1.0F, 0.0F, 0.0F});
+    CHECK_NEAR(rotated_x.x, 0.0, 1e-5);
+    CHECK_NEAR(rotated_x.z, -1.0, 1e-5);
+
+    // Moving the parent afterwards moves the child in world space.
+    CHECK(engine->set_node_transform(scene, root,
+                                     aurora::Transform{.translation = {2.0F, 0.0F, 0.0F}},
+                                     error) == aurora::EngineStatus::Ok);
+    CHECK(engine->node_world_transform(scene, child, world, error) == aurora::EngineStatus::Ok);
+    CHECK_NEAR(world.translation.x, 4.0, 1e-5);
+    CHECK_NEAR(world.translation.y, 4.0, 1e-5);
+
+    // Invalid, stale, and foreign handles are rejected.
+    CHECK(engine->node_world_transform(scene, {}, world, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    CHECK(engine->set_node_world_transform(scene, {}, desired, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    const auto other_engine = aurora::Engine::create(error);
+    CHECK(other_engine != nullptr);
+    if (other_engine != nullptr) {
+        aurora::SceneHandle foreign_scene;
+        CHECK(other_engine->create_scene(foreign_scene, error) == aurora::EngineStatus::Ok);
+        aurora::NodeHandle foreign_node;
+        CHECK(other_engine->create_node(foreign_scene, {}, foreign_node, error) ==
+              aurora::EngineStatus::Ok);
+        CHECK(engine->node_world_transform(foreign_scene, foreign_node, world, error) ==
+              aurora::EngineStatus::InvalidArgument);
+        CHECK(!error.empty());
+    }
+
+    CHECK(engine->destroy_scene(scene, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->node_world_transform(scene, child, world, error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    engine->shutdown();
+    if (other_engine != nullptr) {
+        other_engine->shutdown();
+    }
+}
+
 AURORA_TEST(bloom_intensity_is_validated_and_set_before_initialize) {
     std::string error;
     const auto engine = aurora::Engine::create(error);

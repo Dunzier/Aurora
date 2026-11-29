@@ -257,6 +257,23 @@ public:
                                                           const Transform& transform,
                                                           std::string& error);
 
+    // Writes the node's world transform, composed from its parent chain. This
+    // is CPU-side scene state, so it is legal before initialize; invalid,
+    // stale, and foreign node handles return InvalidArgument.
+    [[nodiscard]] virtual EngineStatus node_world_transform(SceneHandle scene, NodeHandle node,
+                                                            Transform& transform,
+                                                            std::string& error);
+
+    // Assigns a node's world transform, recomputing its local TRS from the
+    // parent chain so later parent changes still compose. The local TRS is the
+    // T * R * S decomposition of the parent-relative matrix, so it is
+    // approximate when a parent combines non-uniform scale with a rotated
+    // child. Legal before initialize; invalid, stale, and foreign node handles
+    // return InvalidArgument.
+    [[nodiscard]] virtual EngineStatus set_node_world_transform(SceneHandle scene, NodeHandle node,
+                                                                const Transform& transform,
+                                                                std::string& error);
+
     // Attaches an imported mesh to a node, replacing any mesh already there.
     // Meshes and nodes must belong to the same scene.
     [[nodiscard]] virtual EngineStatus attach_mesh(SceneHandle scene, NodeHandle node,

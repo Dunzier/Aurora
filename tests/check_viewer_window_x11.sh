@@ -154,10 +154,11 @@ case "$scene_kind" in
         fi
         # The solid acceptance runs at one sample, the pre-MSAA path; the other
         # modes run the default 4x, so both counts are validated end to end.
+        # Orbit is disabled so the sampled pixels are deterministic.
         if [ "$scene_kind" = "solid" ]; then
-            run_case "$scene_kind" "$scene" --environment none --msaa 1
+            run_case "$scene_kind" "$scene" --environment none --msaa 1 --no-orbit
         else
-            run_case "$scene_kind" "$scene" --environment none
+            run_case "$scene_kind" "$scene" --environment none --no-orbit
         fi
         ;;
     ibl)
@@ -166,12 +167,14 @@ case "$scene_kind" in
             exit 2
         fi
         # The direct-light run establishes the floor reference the Environment
-        # run must brighten.
-        run_case ibl-none "$scene" --environment none
-        run_case ibl-sky "$scene" --environment "$environment"
+        # run must brighten. Both disable orbit so the sampled pixels are
+        # deterministic.
+        run_case ibl-none "$scene" --environment none --no-orbit
+        run_case ibl-sky "$scene" --environment "$environment" --no-orbit
         ;;
     showcase)
-        # No arguments: the Viewer loads the bundled Showcase and Environment.
+        # No arguments: the Viewer loads the bundled Showcase and Environment,
+        # keeping its auto-orbit enabled.
         run_case showcase
         ;;
     *)

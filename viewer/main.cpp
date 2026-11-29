@@ -49,5 +49,6 @@ int main(int argc, char** argv) {
 
     return aurora::viewer::run(window_factory, engine_factory, options.scene_path,
                                options.environment_path, aurora::viewer::scene_settings(options),
-                               options.msaa_samples, title, logger);
+                               options.msaa_samples, aurora::viewer::should_orbit(options), title,
+                               logger);
 }

@@ -7,6 +7,10 @@ Aurora is a modern real-time rendering engine built in this repository as an ope
 **Aurora**:
 The real-time rendering engine this repository builds, shipped as a C++ library.
 
+**Launch**:
+The moment the Aurora repository becomes public. Launch precedes the v1.0 release.
+_Avoid_: Release, publication
+
 **Scene**:
 The retained hierarchy of nodes owned by Aurora and rendered by it. Users build and mutate scenes through the public API.
 _Avoid_: World, level
@@ -18,6 +22,10 @@ _Avoid_: Model, file
 **Node**:
 An element of a Scene with a parent, a local transform, and zero or more components.
 _Avoid_: Entity, object
+
+**World transform**:
+A Node's transform in Scene space, composed from its local transform and every parent's.
+_Avoid_: Global transform, model matrix
 
 **Component**:
 Typed data attached to a Node: a mesh, a camera, or a light. A Material is not a component; each Primitive binds one.
@@ -103,6 +111,18 @@ _Avoid_: Brightness, environment intensity
 The step that maps a Scene's linear radiance to displayable values.
 _Avoid_: Color grading, gamma correction
 
+**Bloom**:
+The glow that bright parts of a Scene spread around themselves in the rendered image.
+_Avoid_: Glare, halo, light bleed
+
+**Anti-aliasing**:
+The reduction of jagged edges where geometry meets other geometry or the background in the rendered image.
+_Avoid_: Edge smoothing, filtering
+
+**Multisampling (MSAA)**:
+Anti-aliasing that tests several coverage positions within each pixel and combines them into one colour.
+_Avoid_: Supersampling, FXAA, TAA
+
 **Handle**:
 An opaque, user-facing reference to an engine-owned object such as a node, mesh, material, or texture.
 _Avoid_: Pointer, ID
@@ -163,8 +183,12 @@ _Avoid_: Iconic, hidden
 The reference application that links Aurora and renders scenes through it. It is a consumer of the engine, not part of the engine itself.
 _Avoid_: Demo app, editor
 
+**Orbit**:
+The Viewer's motion that turns the active Camera about a fixed vertical axis through the point it looks at. It is on by default for the Showcase and optional for a supplied Scene.
+_Avoid_: Pan, spin, tumble
+
 **Showcase**:
-The generated Scene the Viewer presents with no arguments: a floor and four spheres spanning the metallic-roughness range, paired with the bundled Environment and its tuned Exposure, Environment intensity, and Environment rotation.
+The generated Scene the Viewer presents with no arguments: a floor and four spheres spanning the metallic-roughness range, paired with the bundled Environment and its tuned Exposure, Environment intensity, Environment rotation, and Bloom, and orbited by default.
 _Avoid_: Demo scene, sample scene
 
 **Smoke run**:

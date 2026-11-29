@@ -30,6 +30,16 @@ Options parse_options(int argc, const char* const* argv) {
             options.environment_supplied = true;
             continue;
         }
+        if (argument == "--orbit" || argument == "--no-orbit") {
+            const bool enabled = argument == "--orbit";
+            if (options.orbit_supplied && options.orbit != enabled) {
+                options.error = "only one of --orbit and --no-orbit may be given";
+                return options;
+            }
+            options.orbit = enabled;
+            options.orbit_supplied = true;
+            continue;
+        }
         if (argument == "--msaa") {
             if (options.msaa_supplied) {
                 options.error = "only one --msaa value may be given";
@@ -67,6 +77,10 @@ Options parse_options(int argc, const char* const* argv) {
         options.scene_supplied = true;
     }
     return options;
+}
+
+bool should_orbit(const Options& options) noexcept {
+    return options.orbit_supplied ? options.orbit : !options.scene_supplied;
 }
 
 SceneSettings scene_settings(const Options& options) noexcept {

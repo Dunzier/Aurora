@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -65,12 +66,36 @@ bool apply_scene_settings(Engine& engine, SceneHandle scene, const SceneSettings
     return true;
 }
 
+// One revolution per minute about +Y.
+constexpr float kOrbitRadiansPerSecond = 6.28318530717958647692F / 60.0F;
+
+struct OrbitCamera {
+    NodeHandle node;
+    Transform initial;
+    Vec3 focus;
+};
+
+// Turns the camera about +Y through its focus point, preserving the authored
+// elevation and radius and keeping its orientation relative to the focus.
+bool apply_orbit(Engine& engine, SceneHandle scene, const OrbitCamera& orbit, float seconds,
+                 std::string& error) {
+    const Quat delta = Quat::from_axis_angle({0.0F, 1.0F, 0.0F}, kOrbitRadiansPerSecond * seconds);
+    Transform world = orbit.initial;
+    world.translation = orbit.focus + delta.rotate(orbit.initial.translation - orbit.focus);
+    world.rotation = (delta * orbit.initial.rotation).normalized();
+    if (engine.set_node_world_transform(scene, orbit.node, world, error) != EngineStatus::Ok) {
+        error = "failed to orbit the camera: " + error;
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int run(const WindowFactory& window_factory, const EngineFactory& engine_factory,
         std::string_view scene_path, std::string_view environment_path,
-        const SceneSettings& settings, std::uint32_t msaa_samples, std::string_view window_title,
-        Logger& logger, Clock clock) {
+        const SceneSettings& settings, std::uint32_t msaa_samples, bool orbit,
+        std::string_view window_title, Logger& logger, Clock clock) {
     std::string error;
     std::unique_ptr<Window> window = window_factory(error);
     if (!window) {
@@ -143,11 +168,44 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
         }
     });
 
+    // Auto-orbit turns the active camera about a point kOrbitFocusDistance
+    // ahead of its authored pose, keeping the authored elevation and radius.
+    std::optional<OrbitCamera> orbit_camera;
+    if (orbit) {
+        const NodeHandle camera = engine->active_camera(scene);
+        if (camera) {
+            Transform camera_world;
+            if (engine->node_world_transform(scene, camera, camera_world, error) !=
+                EngineStatus::Ok) {
+                return fail("failed to read the camera transform: " + error);
+            }
+            const Vec3 forward = camera_world.rotation.rotate({0.0F, 0.0F, -1.0F}).normalized();
+            orbit_camera =
+                OrbitCamera{.node = camera,
+                            .initial = camera_world,
+                            .focus = camera_world.translation + forward * kOrbitFocusDistance};
+        }
+    }
+
     auto next_gpu_timing_log = clock() + kGpuTimingLogInterval;
+    std::optional<std::chrono::steady_clock::time_point> orbit_start;
     while (window->pump_events()) {
         if (minimized) {
             std::this_thread::sleep_for(kMinimizedFrameInterval);
             continue;
+        }
+
+        const auto now = clock();
+        if (orbit_camera.has_value()) {
+            // Elapsed time is measured from the first frame; that frame writes
+            // the authored pose back unchanged.
+            if (!orbit_start.has_value()) {
+                orbit_start = now;
+            }
+            const float seconds = std::chrono::duration<float>(now - *orbit_start).count();
+            if (!apply_orbit(*engine, scene, *orbit_camera, seconds, error)) {
+                return fail(error);
+            }
         }
 
         std::string frame_error;
@@ -158,7 +216,6 @@ int run(const WindowFactory& window_factory, const EngineFactory& engine_factory
             return 1;
         }
 
-        const auto now = clock();
         if (now >= next_gpu_timing_log) {
             logger.info(gpu_timing_message(engine->gpu_timing()));
             next_gpu_timing_log = now + kGpuTimingLogInterval;

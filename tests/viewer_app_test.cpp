@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -69,6 +70,15 @@ struct RunTrace {
     aurora::DeviceInfo device{.name = "Aurora Test Device",
                               .type = aurora::DeviceType::DiscreteGpu};
     aurora::GpuTiming gpu_timing;
+    aurora::NodeHandle camera_node{};
+    bool has_active_camera = true;
+    aurora::Transform camera_world{};
+    std::vector<aurora::Transform> written_worlds;
+    int world_read_calls = 0;
+    aurora::EngineStatus world_read_status = aurora::EngineStatus::Ok;
+    aurora::EngineStatus world_write_status = aurora::EngineStatus::Ok;
+    std::string world_read_error = "camera transform unavailable";
+    std::string world_write_error = "camera transform refused";
 };
 
 std::size_t count_occurrences(const std::string& text, std::string_view needle) {
@@ -185,6 +195,10 @@ public:
             return aurora::EngineStatus::NotInitialized;
         }
         trace_->loaded_scene = scene;
+        trace_->camera_node = {};
+        if (create_node(scene, {}, trace_->camera_node, error) != aurora::EngineStatus::Ok) {
+            return aurora::EngineStatus::NotInitialized;
+        }
         return aurora::EngineStatus::Ok;
     }
 
@@ -246,6 +260,35 @@ public:
         return trace_->environment_load_status;
     }
 
+    [[nodiscard]] aurora::NodeHandle active_camera(aurora::SceneHandle) const noexcept override {
+        return trace_->has_active_camera ? trace_->camera_node : aurora::NodeHandle{};
+    }
+
+    aurora::EngineStatus node_world_transform(aurora::SceneHandle, aurora::NodeHandle,
+                                              aurora::Transform& transform,
+                                              std::string& error) override {
+        ++trace_->world_read_calls;
+        trace_->events.push_back("engine.node_world_transform");
+        if (trace_->world_read_status != aurora::EngineStatus::Ok) {
+            error = trace_->world_read_error;
+            return trace_->world_read_status;
+        }
+        transform = trace_->camera_world;
+        return aurora::EngineStatus::Ok;
+    }
+
+    aurora::EngineStatus set_node_world_transform(aurora::SceneHandle, aurora::NodeHandle,
+                                                  const aurora::Transform& transform,
+                                                  std::string& error) override {
+        trace_->written_worlds.push_back(transform);
+        trace_->events.push_back("engine.set_node_world_transform");
+        if (trace_->world_write_status != aurora::EngineStatus::Ok) {
+            error = trace_->world_write_error;
+            return trace_->world_write_status;
+        }
+        return aurora::EngineStatus::Ok;
+    }
+
     aurora::EngineStatus resize(aurora::WindowSize size, std::string& error) override {
         ++trace_->resize_calls;
         trace_->engine_resizes.push_back(size);
@@ -297,9 +340,11 @@ int run_viewer(
     const aurora::viewer::EngineFactory& engine_factory, aurora::Logger& logger,
     std::string_view scene_path = kScenePath, std::string_view environment_path = {},
     const aurora::viewer::SceneSettings& settings = {}, std::uint32_t msaa_samples = 4,
+    bool orbit = false,
     aurora::viewer::Clock clock = [] { return std::chrono::steady_clock::now(); }) {
     return aurora::viewer::run(window_factory, engine_factory, scene_path, environment_path,
-                               settings, msaa_samples, kWindowTitle, logger, std::move(clock));
+                               settings, msaa_samples, orbit, kWindowTitle, logger,
+                               std::move(clock));
 }
 
 // The engine calls every Viewer run makes while it sets the Scene up, before
@@ -411,6 +456,53 @@ AURORA_TEST(viewer_options_accept_one_scene_path_and_the_version_flag) {
     const aurora::viewer::Options both_options = aurora::viewer::parse_options(3, both_argv);
     CHECK(both_options.show_version);
     CHECK_STR_EQ(both_options.scene_path, "my-scene.glb");
+}
+
+AURORA_TEST(viewer_options_orbit_the_bundled_showcase_by_default) {
+    const char* bundled_argv[] = {"aurora-viewer"};
+    const aurora::viewer::Options bundled = aurora::viewer::parse_options(1, bundled_argv);
+    CHECK_STR_EQ(bundled.error, "");
+    CHECK(!bundled.orbit_supplied);
+    CHECK(aurora::viewer::should_orbit(bundled));
+
+    const char* scene_argv[] = {"aurora-viewer", "my-scene.glb"};
+    const aurora::viewer::Options scene = aurora::viewer::parse_options(2, scene_argv);
+    CHECK_STR_EQ(scene.error, "");
+    CHECK(!scene.orbit_supplied);
+    CHECK(!aurora::viewer::should_orbit(scene));
+
+    const char* forced_argv[] = {"aurora-viewer", "my-scene.glb", "--orbit"};
+    const aurora::viewer::Options forced = aurora::viewer::parse_options(3, forced_argv);
+    CHECK_STR_EQ(forced.error, "");
+    CHECK(forced.orbit_supplied);
+    CHECK(aurora::viewer::should_orbit(forced));
+
+    const char* disabled_argv[] = {"aurora-viewer", "--no-orbit"};
+    const aurora::viewer::Options disabled = aurora::viewer::parse_options(2, disabled_argv);
+    CHECK_STR_EQ(disabled.error, "");
+    CHECK(disabled.orbit_supplied);
+    CHECK(!aurora::viewer::should_orbit(disabled));
+}
+
+AURORA_TEST(viewer_options_reject_conflicting_orbit_flags) {
+    const char* both_argv[] = {"aurora-viewer", "--orbit", "--no-orbit"};
+    const aurora::viewer::Options both = aurora::viewer::parse_options(3, both_argv);
+    CHECK(both.error.find("only one of --orbit and --no-orbit") != std::string::npos);
+
+    const char* reverse_argv[] = {"aurora-viewer", "--no-orbit", "--orbit"};
+    const aurora::viewer::Options reverse = aurora::viewer::parse_options(3, reverse_argv);
+    CHECK(reverse.error.find("only one of --orbit and --no-orbit") != std::string::npos);
+
+    // Repeating the same flag is harmless and keeps its meaning.
+    const char* twice_on_argv[] = {"aurora-viewer", "--orbit", "--orbit"};
+    const aurora::viewer::Options twice_on = aurora::viewer::parse_options(3, twice_on_argv);
+    CHECK_STR_EQ(twice_on.error, "");
+    CHECK(aurora::viewer::should_orbit(twice_on));
+
+    const char* twice_off_argv[] = {"aurora-viewer", "--no-orbit", "--no-orbit"};
+    const aurora::viewer::Options twice_off = aurora::viewer::parse_options(3, twice_off_argv);
+    CHECK_STR_EQ(twice_off.error, "");
+    CHECK(!aurora::viewer::should_orbit(twice_off));
 }
 
 AURORA_TEST(viewer_options_accept_an_environment_path) {
@@ -630,6 +722,153 @@ AURORA_TEST(viewer_returns_non_zero_and_shuts_down_when_the_msaa_sample_count_fa
     CHECK_EQ(trace.close_calls, 1);
     CHECK(trace.events ==
           (std::vector<std::string>{"engine.set_msaa_samples", "engine.shutdown", "window.close"}));
+}
+
+AURORA_TEST(viewer_orbits_the_active_camera_around_its_focus) {
+    RunTrace trace;
+    // The first frame writes the authored pose at elapsed zero; the next sixty
+    // one-second frames complete one revolution.
+    trace.pump_results.assign(61, true);
+    trace.pump_results.push_back(false);
+
+    // An authored camera above and to one side of its focus, aimed at it.
+    const aurora::Vec3 focus{0.0F, 1.0F, 0.0F};
+    const float distance = aurora::viewer::kOrbitFocusDistance;
+    constexpr float kElevation = 0.3F;
+    constexpr float kAzimuth = -0.6F;
+    const aurora::Vec3 authored_relative{distance * std::cos(kElevation) * std::sin(kAzimuth),
+                                         distance * std::sin(kElevation),
+                                         distance * std::cos(kElevation) * std::cos(kAzimuth)};
+    trace.camera_world.translation = focus + authored_relative;
+    const aurora::Vec3 authored_forward = (focus - trace.camera_world.translation).normalized();
+    trace.camera_world.rotation =
+        aurora::Quat::from_axis_angle({0.0F, 1.0F, 0.0F},
+                                      std::atan2(-authored_forward.x, -authored_forward.z)) *
+        aurora::Quat::from_axis_angle({1.0F, 0.0F, 0.0F}, std::asin(authored_forward.y));
+    const aurora::Vec3 aimed = trace.camera_world.rotation.rotate({0.0F, 0.0F, -1.0F}).normalized();
+    CHECK_NEAR(aimed.x, authored_forward.x, 1e-5);
+    CHECK_NEAR(aimed.y, authored_forward.y, 1e-5);
+    CHECK_NEAR(aimed.z, authored_forward.z, 1e-5);
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+    std::chrono::steady_clock::time_point now;
+
+    const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
+                                     kScenePath, {}, {}, 4, true, one_second_per_call(now));
+
+    CHECK_EQ(exit_code, 0);
+    CHECK_EQ(trace.world_read_calls, 1);
+    CHECK_EQ(trace.written_worlds.size(), std::size_t{61});
+    if (trace.written_worlds.size() != 61) {
+        return;
+    }
+
+    // The first frame keeps the authored azimuth, elevation, radius, and aim.
+    const aurora::Transform& first = trace.written_worlds.front();
+    CHECK_NEAR(first.translation.x, trace.camera_world.translation.x, 1e-5);
+    CHECK_NEAR(first.translation.y, trace.camera_world.translation.y, 1e-5);
+    CHECK_NEAR(first.translation.z, trace.camera_world.translation.z, 1e-5);
+
+    // Every frame stays on the authored circle, keeps the elevation, and looks
+    // at the focus; each second advances a sixtieth of a revolution.
+    constexpr float kRadiansPerSecond = 6.28318530717958647692F / 60.0F;
+    for (std::size_t frame = 0; frame < trace.written_worlds.size(); ++frame) {
+        const float angle = kRadiansPerSecond * static_cast<float>(frame);
+        const aurora::Vec3 expected_relative{
+            distance * std::cos(kElevation) * std::sin(kAzimuth + angle),
+            distance * std::sin(kElevation),
+            distance * std::cos(kElevation) * std::cos(kAzimuth + angle)};
+        const aurora::Transform& world = trace.written_worlds[frame];
+        CHECK_NEAR(world.translation.x, focus.x + expected_relative.x, 1e-3);
+        CHECK_NEAR(world.translation.y, focus.y + expected_relative.y, 1e-3);
+        CHECK_NEAR(world.translation.z, focus.z + expected_relative.z, 1e-3);
+
+        const aurora::Vec3 relative = world.translation - focus;
+        CHECK_NEAR(relative.length(), distance, 1e-3);
+        CHECK_NEAR(std::asin(relative.y / distance), kElevation, 1e-3);
+
+        const aurora::Vec3 forward = world.rotation.rotate({0.0F, 0.0F, -1.0F}).normalized();
+        const aurora::Vec3 to_focus = (focus - world.translation).normalized();
+        CHECK_NEAR(forward.x, to_focus.x, 1e-5);
+        CHECK_NEAR(forward.y, to_focus.y, 1e-5);
+        CHECK_NEAR(forward.z, to_focus.z, 1e-5);
+    }
+
+    // Sixty elapsed seconds bring the camera back to its authored pose.
+    const aurora::Transform& last = trace.written_worlds.back();
+    CHECK_NEAR(last.translation.x, first.translation.x, 1e-3);
+    CHECK_NEAR(last.translation.y, first.translation.y, 1e-3);
+    CHECK_NEAR(last.translation.z, first.translation.z, 1e-3);
+}
+
+AURORA_TEST(viewer_does_not_orbit_when_disabled) {
+    RunTrace trace;
+    trace.pump_results = {true, false};
+    trace.camera_world = aurora::Transform{.translation = {0.0F, 0.0F, 5.0F}};
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    CHECK_EQ(run_viewer(make_window_factory(trace), make_engine_factory(trace), logger), 0);
+    CHECK_EQ(trace.world_read_calls, 0);
+    CHECK(trace.written_worlds.empty());
+    CHECK(trace.events == expected_run_events());
+}
+
+AURORA_TEST(viewer_does_not_orbit_a_scene_without_an_active_camera) {
+    RunTrace trace;
+    trace.pump_results = {true, false};
+    trace.has_active_camera = false;
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    CHECK_EQ(run_viewer(make_window_factory(trace), make_engine_factory(trace), logger, kScenePath,
+                        {}, {}, 4, true),
+             0);
+    CHECK_EQ(trace.world_read_calls, 0);
+    CHECK(trace.written_worlds.empty());
+    CHECK_EQ(trace.scene_render_calls, 1);
+}
+
+AURORA_TEST(viewer_returns_non_zero_when_the_orbit_camera_cannot_be_read) {
+    RunTrace trace;
+    trace.pump_results = {true, false};
+    trace.world_read_status = aurora::EngineStatus::VulkanError;
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
+                                     kScenePath, {}, {}, 4, true);
+
+    CHECK_EQ(exit_code, 1);
+    CHECK(output.str().find("camera transform unavailable") != std::string::npos);
+    CHECK_EQ(trace.world_read_calls, 1);
+    CHECK(trace.written_worlds.empty());
+    CHECK_EQ(trace.scene_render_calls, 0);
+    CHECK_EQ(trace.shutdown_calls, 1);
+    CHECK_EQ(trace.close_calls, 1);
+}
+
+AURORA_TEST(viewer_returns_non_zero_when_the_orbit_camera_cannot_be_set) {
+    RunTrace trace;
+    trace.pump_results = {true, false};
+    trace.world_write_status = aurora::EngineStatus::VulkanError;
+
+    std::ostringstream output;
+    aurora::Logger logger(output);
+
+    const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
+                                     kScenePath, {}, {}, 4, true);
+
+    CHECK_EQ(exit_code, 1);
+    CHECK(output.str().find("camera transform refused") != std::string::npos);
+    CHECK_EQ(trace.written_worlds.size(), std::size_t{1});
+    CHECK_EQ(trace.scene_render_calls, 0);
+    CHECK_EQ(trace.shutdown_calls, 1);
+    CHECK_EQ(trace.close_calls, 1);
 }
 
 AURORA_TEST(viewer_applies_neutral_settings_to_user_content) {
@@ -912,7 +1151,7 @@ AURORA_TEST(viewer_does_not_log_gpu_timing_before_five_seconds) {
     std::chrono::steady_clock::time_point now;
 
     const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
-                                     kScenePath, {}, {}, 4, one_second_per_call(now));
+                                     kScenePath, {}, {}, 4, false, one_second_per_call(now));
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.scene_render_calls, 3);
@@ -932,7 +1171,7 @@ AURORA_TEST(viewer_logs_the_gpu_timing_snapshot_every_five_seconds) {
     std::chrono::steady_clock::time_point now;
 
     const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
-                                     kScenePath, {}, {}, 4, one_second_per_call(now));
+                                     kScenePath, {}, {}, 4, false, one_second_per_call(now));
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(trace.scene_render_calls, 10);
@@ -950,7 +1189,7 @@ AURORA_TEST(viewer_logs_an_unavailable_gpu_timing_snapshot) {
     std::chrono::steady_clock::time_point now;
 
     const int exit_code = run_viewer(make_window_factory(trace), make_engine_factory(trace), logger,
-                                     kScenePath, {}, {}, 4, one_second_per_call(now));
+                                     kScenePath, {}, {}, 4, false, one_second_per_call(now));
 
     CHECK_EQ(exit_code, 0);
     CHECK_EQ(count_occurrences(output.str(), "GPU timing: unavailable"), std::size_t{1});

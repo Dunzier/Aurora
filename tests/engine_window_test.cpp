@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "harness.hpp"
+#include "ibl_occlusion_scenario.hpp"
 #include "pixel_probe.hpp"
 #include "win32_test_utils.hpp"
 
@@ -369,6 +370,49 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_a_win32_window) {
     engine->shutdown();
     CHECK(!engine->environment(other));
 
+    window->close();
+}
+
+AURORA_TEST(engine_ibl_brightens_and_occlusion_scales_indirect_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora IBL test", .size = {320, 240}, .visible = true}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    // The fixture is one quad whose left half is occluded and right half is
+    // not; the camera puts those halves at x = 0.43 and 0.57.
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl-occlusion.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+
+    using Sample = aurora::test::WindowCapture::Sample;
+    const auto capture = [&](double x_fraction) -> std::optional<Sample> {
+        aurora::test::WindowCapture frame;
+        if (!aurora::test::capture_win32_window(*window, frame)) {
+            return std::nullopt;
+        }
+        return frame.sample(x_fraction, 0.5);
+    };
+    const std::filesystem::path fixture =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl-sky.hdr";
+    run_ibl_occlusion_scenario<Sample>(*engine, scene, fixture, capture);
+
+    engine->shutdown();
     window->close();
 }
 

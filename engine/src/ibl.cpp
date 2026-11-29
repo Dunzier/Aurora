@@ -1063,9 +1063,19 @@ void EnvironmentBaker::destroy_pipelines() noexcept {
     lut_layout_ = VK_NULL_HANDLE;
 }
 
-VkImageView EnvironmentBaker::environment_view(std::uint64_t scene_id) const noexcept {
+EnvironmentMaps EnvironmentBaker::maps(std::uint64_t scene_id) const noexcept {
     const auto iterator = prepared_.find(scene_id);
-    return iterator == prepared_.end() ? VK_NULL_HANDLE : iterator->second.environment.view;
+    if (iterator == prepared_.end()) {
+        return {};
+    }
+    EnvironmentMaps maps;
+    maps.skybox = iterator->second.environment.view;
+    maps.irradiance = iterator->second.irradiance.view;
+    maps.prefiltered = iterator->second.prefiltered.view;
+    maps.brdf_lut = brdf_lut_.view;
+    maps.cube_sampler = cube_sampler_;
+    maps.lut_sampler = lut_sampler_;
+    return maps;
 }
 
 void EnvironmentBaker::release(std::uint64_t scene_id) noexcept {

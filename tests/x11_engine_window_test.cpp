@@ -11,6 +11,7 @@
 #include <X11/Xlib.h>
 
 #include "harness.hpp"
+#include "ibl_occlusion_scenario.hpp"
 #include "pixel_probe.hpp"
 #include "x11_test_utils.hpp"
 
@@ -314,6 +315,56 @@ AURORA_TEST(engine_loads_replaces_and_clears_an_environment_on_an_x11_window) {
     engine->shutdown();
     CHECK(!engine->environment(other));
 
+    window->close();
+    XCloseDisplay(display);
+}
+
+AURORA_TEST(engine_ibl_brightens_and_occlusion_scales_indirect_on_an_x11_window) {
+    std::string error;
+    const auto window =
+        aurora::Window::create({.title = "Aurora X11 IBL test", .size = {320, 240}}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl-occlusion.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+
+    Display* display = XOpenDisplay(nullptr);
+    CHECK(display != nullptr);
+    if (display == nullptr) {
+        engine->shutdown();
+        window->close();
+        return;
+    }
+    const auto xwindow = static_cast<::Window>(window->native_handle().value);
+
+    const auto capture = [&](double x_fraction) -> std::optional<X11Pixel> {
+        X11Pixel frame;
+        if (!capture_x11_pixel(display, xwindow, x_fraction, 0.5, frame)) {
+            return std::nullopt;
+        }
+        return frame;
+    };
+    const std::filesystem::path fixture =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/ibl-sky.hdr";
+    run_ibl_occlusion_scenario<X11Pixel>(*engine, scene, fixture, capture);
+
+    engine->shutdown();
     window->close();
     XCloseDisplay(display);
 }

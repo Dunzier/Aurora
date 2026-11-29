@@ -625,13 +625,20 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     image_descs.push_back(swapchain_desc);
 
     const bool draws_scene = scene != nullptr;
-    if (draws_scene &&
-        !scene_renderer_.prepare_frame(scene_id, *scene, current_frame_, extent, error)) {
-        return false;
+    const EnvironmentMaps environment_maps =
+        draws_scene ? environment_baker_.maps(scene_id) : EnvironmentMaps{};
+    if (draws_scene) {
+        IblLighting lighting;
+        lighting.maps = environment_maps;
+        lighting.intensity = environment_intensity;
+        lighting.rotation = environment_rotation;
+        if (!scene_renderer_.prepare_frame(scene_id, *scene, current_frame_, extent, lighting,
+                                           error)) {
+            return false;
+        }
     }
     const bool shadows = draws_scene && scene_renderer_.shadows_enabled(current_frame_);
-    const VkImageView environment_view =
-        draws_scene ? environment_baker_.environment_view(scene_id) : VK_NULL_HANDLE;
+    const VkImageView environment_view = environment_maps.skybox;
     const SkyboxCamera* frame_camera =
         draws_scene ? scene_renderer_.skybox_camera(current_frame_) : nullptr;
     const bool skybox = environment_view != VK_NULL_HANDLE && frame_camera != nullptr;

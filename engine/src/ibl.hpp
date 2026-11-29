@@ -12,6 +12,32 @@
 
 namespace aurora::detail {
 
+// The prepared Environment maps and samplers a Scene's Skybox and image-based
+// lighting sample. A Scene without an Environment reports every handle as
+// null, so `valid` is false.
+struct EnvironmentMaps {
+    VkImageView skybox = VK_NULL_HANDLE;
+    VkImageView irradiance = VK_NULL_HANDLE;
+    VkImageView prefiltered = VK_NULL_HANDLE;
+    VkImageView brdf_lut = VK_NULL_HANDLE;
+    VkSampler cube_sampler = VK_NULL_HANDLE;
+    VkSampler lut_sampler = VK_NULL_HANDLE;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return skybox != VK_NULL_HANDLE && irradiance != VK_NULL_HANDLE &&
+               prefiltered != VK_NULL_HANDLE && brdf_lut != VK_NULL_HANDLE &&
+               cube_sampler != VK_NULL_HANDLE && lut_sampler != VK_NULL_HANDLE;
+    }
+};
+
+// One frame's image-based lighting inputs: the prepared maps and the Scene's
+// Environment intensity and rotation settings.
+struct IblLighting {
+    EnvironmentMaps maps;
+    float intensity = 1.0F;
+    float rotation = 0.0F;
+};
+
 // Prepares the GPU maps the image-based-lighting path samples: a 512x512
 // Environment map with mips, a 32x32 Irradiance map, a 128x128 GGX Prefiltered
 // environment map across roughness mips, and one engine-wide 128x128 RG16F
@@ -50,9 +76,9 @@ public:
     [[nodiscard]] bool bake(std::uint64_t scene_id, const asset::FloatImage& image,
                             std::string& error);
 
-    // The prepared Environment cubemap view for a Scene, or VK_NULL_HANDLE
+    // The prepared Environment maps and samplers for a Scene, or an empty set
     // when the Scene has no Environment.
-    [[nodiscard]] VkImageView environment_view(std::uint64_t scene_id) const noexcept;
+    [[nodiscard]] EnvironmentMaps maps(std::uint64_t scene_id) const noexcept;
 
     // Releases one Scene's prepared maps.
     void release(std::uint64_t scene_id) noexcept;

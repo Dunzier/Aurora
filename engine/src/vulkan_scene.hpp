@@ -12,6 +12,7 @@
 #include "asset/loader.hpp"
 #include "cascade.hpp"
 #include "frame_graph.hpp"
+#include "ibl.hpp"
 #include "skybox.hpp"
 
 namespace aurora::detail {
@@ -42,6 +43,8 @@ struct ShadowMap {
 class SceneRenderer {
 public:
     static constexpr std::uint32_t kFramesInFlight = 2;
+    // Irradiance map, Prefiltered environment map, and BRDF LUT.
+    static constexpr std::uint32_t kEnvironmentBindingCount = 3;
 
     SceneRenderer() = default;
     SceneRenderer(const SceneRenderer&) = delete;
@@ -66,12 +69,12 @@ public:
     void release_scene(std::uint64_t scene_id) noexcept;
     void release_all_scenes() noexcept;
 
-    // Fills the frame uniforms, including the cascade plan and the shadow
-    // caster selection, before the frame graph's passes run. Must be called
-    // once per scene frame.
+    // Fills the frame uniforms, including the cascade plan, the shadow caster
+    // selection, and the Environment lighting, and updates the frame slot's
+    // Environment descriptor set. Must be called once per scene frame.
     [[nodiscard]] bool prepare_frame(std::uint64_t scene_id, const asset::LoadedScene& scene,
                                      std::uint32_t frame_index, VkExtent2D extent,
-                                     std::string& error);
+                                     const IblLighting& lighting, std::string& error);
 
     // Whether the prepared frame has a shadow-casting light.
     [[nodiscard]] bool shadows_enabled(std::uint32_t frame_index) const noexcept;
@@ -150,6 +153,14 @@ private:
     [[nodiscard]] bool create_descriptor_layouts(std::string& error);
     [[nodiscard]] bool create_command_resources(std::string& error);
     [[nodiscard]] bool create_frame_uniforms(std::string& error);
+    [[nodiscard]] bool create_black_cube(std::string& error);
+    void write_environment_descriptors(std::uint32_t frame_index, const IblLighting& lighting);
+    [[nodiscard]] bool create_image_memory(VkFormat format, std::uint32_t width,
+                                           std::uint32_t height, std::uint32_t layers,
+                                           std::uint32_t mips, VkImageUsageFlags usage,
+                                           GpuTexture& texture, std::string& error);
+    [[nodiscard]] bool create_image_view(VkFormat format, std::uint32_t layers, std::uint32_t mips,
+                                         GpuTexture& texture, std::string& error);
     [[nodiscard]] bool create_pipelines(std::string& error);
     void destroy_pipelines() noexcept;
     [[nodiscard]] bool create_shadow_pipelines(std::string& error);
@@ -182,6 +193,7 @@ private:
 
     VkDescriptorSetLayout frame_layout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout material_layout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout environment_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool command_pool_ = VK_NULL_HANDLE;
@@ -189,6 +201,7 @@ private:
 
     std::array<Buffer, kFramesInFlight> frame_uniforms_{};
     std::array<VkDescriptorSet, kFramesInFlight> frame_sets_{};
+    std::array<VkDescriptorSet, kFramesInFlight> environment_sets_{};
 
     VkPipeline cull_pipeline_ = VK_NULL_HANDLE;
     VkPipeline no_cull_pipeline_ = VK_NULL_HANDLE;
@@ -203,6 +216,7 @@ private:
     GpuTexture default_white_srgb_;
     GpuTexture default_white_linear_;
     GpuTexture default_flat_normal_;
+    GpuTexture default_black_cube_;
     std::unordered_map<std::uint64_t, GpuScene> scenes_;
 };
 

@@ -25,18 +25,26 @@ template <typename Pixel> [[nodiscard]] int pixel_level(const Pixel& pixel) {
     return pixel.red + pixel.green + pixel.blue;
 }
 
-// Polls `capture` until two consecutive samples are equal and, when
-// `previous` is set, differ from it. Returns the settled sample, or nullopt
-// before the timeout.
+// Polls `capture` until three consecutive samples are equal and, when
+// `previous` is set, differ from it. The extra sample gives the compositor a
+// full poll interval to finish presenting before the sample is trusted.
+// Returns the settled sample, or nullopt before the timeout.
 template <typename Pixel, typename Capture>
 [[nodiscard]] std::optional<Pixel>
 wait_for_settled_pixel(Capture&& capture, std::optional<Pixel> previous,
                        std::chrono::milliseconds timeout = std::chrono::milliseconds(3000)) {
+    constexpr int kStableIntervals = 2;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::optional<Pixel> settled;
+    int stable = 0;
     while (std::chrono::steady_clock::now() < deadline) {
         if (std::optional<Pixel> sample = capture()) {
-            if (settled.has_value() && same_pixel(*settled, *sample) &&
+            if (settled.has_value() && same_pixel(*settled, *sample)) {
+                ++stable;
+            } else {
+                stable = 0;
+            }
+            if (stable >= kStableIntervals &&
                 (!previous.has_value() || !same_pixel(*previous, *sample))) {
                 return settled;
             }

@@ -50,6 +50,35 @@ python assets/fixtures/generate_lit_shadow.py
 The script uses only the Python standard library and is deterministic: the
 same script produces the same bytes.
 
+## ibl-occlusion.glb
+
+`ibl-occlusion.glb` isolates the indirect-lighting terms for the real-window
+IBL tests:
+
+- one grey 2×2 quad in the XY plane at `z = 0`, UV-mapped 0..1,
+- an authored perspective camera at `(0, 0, 5)` looking at the origin with a
+  45° vertical field of view,
+- one material with `baseColorFactor` `[0.8, 0.8, 0.8, 1]`, metallic 0,
+  roughness 1, and occlusion strength 1,
+- a 4×1 grayscale occlusion texture whose left half is black and right half is
+  white, so the quad's left half receives no indirect light and its right half
+  receives all of it,
+- no lights, so the loader's synthesized key light lights both halves equally.
+
+At 320×240 the quad spans client-relative x 0.32–0.68 and y 0.26–0.74; the
+window tests sample `(0.43, 0.5)` for the occluded half and `(0.57, 0.5)` for
+the unoccluded half. Without an Environment the two samples match; with one,
+the unoccluded half is brighter.
+
+Regenerate the fixture with the committed script:
+
+```sh
+python assets/fixtures/generate_ibl_occlusion.py
+```
+
+The script uses only the Python standard library and a stored-DEFLATE PNG
+stream, so the same script produces the same bytes on every platform.
+
 ## ibl-sky.hdr
 
 `ibl-sky.hdr` is a Radiance RGBE equirectangular sky read by the headless HDR

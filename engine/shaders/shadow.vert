@@ -22,6 +22,7 @@ layout(set = 0, binding = 0) uniform FrameUniforms {
     vec4 cascade_splits;
     vec4 cascade_texel_size;
     vec4 shadow_params;
+    vec4 environment_params;
 } frame;
 
 layout(push_constant) uniform PushConstants {

@@ -205,6 +205,39 @@ AURORA_TEST(gltf_loads_the_solid_acceptance_fixture) {
     CHECK(scene.nodes[static_cast<std::size_t>(scene.active_camera)].has_camera);
 }
 
+AURORA_TEST(gltf_loads_the_ibl_occlusion_fixture) {
+    LoadedScene scene;
+    std::string error;
+    const LoadStatus status = load_asset("fixtures/ibl-occlusion.glb", scene, error);
+
+    CHECK(status == LoadStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK_EQ(scene.materials.size(), std::size_t{1});
+    CHECK_EQ(scene.textures.size(), std::size_t{1});
+    if (scene.materials.size() != 1 || scene.textures.size() != 1) {
+        return;
+    }
+    const auto& material = scene.materials[0];
+    CHECK_NEAR(material.base_color.x, 0.8, 1e-6);
+    CHECK_NEAR(material.metallic, 0.0, 1e-6);
+    CHECK_NEAR(material.roughness, 1.0, 1e-6);
+    CHECK_NEAR(material.occlusion_strength, 1.0, 1e-6);
+    CHECK(material.occlusion_texture.has_texture);
+    CHECK_EQ(material.occlusion_texture.tex_coord, 0);
+    CHECK(material.occlusion_texture.color_space == aurora::asset::TextureColorSpace::Linear);
+
+    // The occlusion strip is two black texels followed by two white ones.
+    const auto& image = scene.textures[0].image;
+    CHECK_EQ(image.width, 4U);
+    CHECK_EQ(image.height, 1U);
+    CHECK_EQ(image.pixels.size(), std::size_t{16});
+    if (image.pixels.size() == 16) {
+        CHECK_EQ(image.pixels[0], 0);
+        CHECK_EQ(image.pixels[12], 255);
+    }
+    CHECK(scene.active_camera >= 0);
+}
+
 AURORA_TEST(gltf_loads_box_textured_glb) {
     LoadedScene scene;
     std::string error;

@@ -16,6 +16,9 @@ layout(set = 0, binding = 0) uniform FrameUniforms {
     vec4 cascade_splits;
     vec4 cascade_texel_size;
     vec4 shadow_params;  // x = enabled, y = caster light index, z = 1 / map size
+    // x = environment enabled, y = intensity, z = rotation, w = max
+    // Prefiltered environment map LOD.
+    vec4 environment_params;
 } frame;
 
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadow_map;
@@ -36,6 +39,10 @@ layout(set = 1, binding = 2) uniform sampler2D metallic_roughness_texture;
 layout(set = 1, binding = 3) uniform sampler2D normal_texture;
 layout(set = 1, binding = 4) uniform sampler2D occlusion_texture;
 layout(set = 1, binding = 5) uniform sampler2D emissive_texture;
+
+layout(set = 2, binding = 0) uniform samplerCube irradiance_map;
+layout(set = 2, binding = 1) uniform samplerCube prefiltered_map;
+layout(set = 2, binding = 2) uniform sampler2D brdf_lut;
 
 layout(location = 0) in vec3 v_world_position;
 layout(location = 1) in vec3 v_normal;
@@ -184,6 +191,27 @@ void main() {
             radiance *= shadow;
         }
         result += radiance;
+    }
+
+    // The imported occlusion channel scales only the indirect terms. glTF
+    // blends the sampled value with the material strength.
+    float occlusion = texture(occlusion_texture, uv_for(kOcclusionUv1)).r;
+    occlusion = clamp(1.0 + material.occlusion_strength * (occlusion - 1.0), 0.0, 1.0);
+
+    if (frame.environment_params.x != 0.0) {
+        float cosine = cos(frame.environment_params.z);
+        float sine = sin(frame.environment_params.z);
+        mat3 rotation = mat3(vec3(cosine, 0.0, -sine), vec3(0.0, 1.0, 0.0),
+                             vec3(sine, 0.0, cosine));
+        vec3 irradiance = textureLod(irradiance_map, rotation * N, 0.0).rgb;
+        vec3 reflection = reflect(-V, N);
+        vec3 prefiltered = textureLod(prefiltered_map, rotation * reflection,
+                                      roughness * frame.environment_params.w).rgb;
+        vec2 brdf = textureLod(brdf_lut, vec2(max(dot(N, V), 0.0), roughness), 0.0).rg;
+
+        vec3 indirect_diffuse = irradiance * base_color * (1.0 - metallic) * occlusion;
+        vec3 indirect_specular = prefiltered * (F0 * brdf.x + brdf.y) * occlusion;
+        result += frame.environment_params.y * (indirect_diffuse + indirect_specular);
     }
     out_color = vec4(result, 1.0);
 }

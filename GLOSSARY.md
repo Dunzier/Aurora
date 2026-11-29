@@ -127,6 +127,10 @@ _Avoid_: Supersampling, FXAA, TAA
 An opaque, user-facing reference to an engine-owned object such as a node, mesh, material, or texture.
 _Avoid_: Pointer, ID
 
+**Source compatibility**:
+The v1.0 promise that code compiled against one 1.x release keeps compiling against later 1.x releases; removing or changing public API requires 2.0. No ABI (binary) compatibility is promised (ADR-0012).
+_Avoid_: ABI stability, binary compatibility
+
 **Frame graph**:
 The per-frame declaration of passes and the resources they read and write. Aurora derives execution order and barriers from it.
 _Avoid_: Render graph, pipeline
@@ -192,7 +196,7 @@ The generated Scene the Viewer presents with no arguments: a floor and four sphe
 _Avoid_: Demo scene, sample scene
 
 **Smoke run**:
-The non-interactive `aurora-smoke` executable. It opens a native window, initializes the engine, loads a Scene, renders a fixed number of frames, resizes the window once, renders again, and completes a second initialize/load/render/shutdown cycle, reporting success through its exit code.
+The non-interactive `aurora-smoke` executable. It opens a native window, initializes the engine, loads a Scene, renders a fixed number of frames, drives a resize burst, reports the zero size a minimized window has and renders through it, restores the size, renders again, and completes a second initialize/load/render/shutdown cycle, reporting success through its exit code.
 _Avoid_: Test app, demo
 
 **Window**:

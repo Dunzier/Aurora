@@ -53,14 +53,14 @@ public:
     static std::unique_ptr<Win32Window> create(const WindowDesc& desc, std::string& error);
 
     bool pump_events() override;
-    [[nodiscard]] WindowSize size() const override {
+    [[nodiscard]] WindowSize size() const noexcept override {
         return size_;
     }
     bool set_size(WindowSize size, std::string& error) override;
-    [[nodiscard]] NativeWindowHandle native_handle() const override;
+    [[nodiscard]] NativeWindowHandle native_handle() const noexcept override;
     void set_title(std::string title) override;
     void set_resize_callback(ResizeCallback callback) override;
-    void close() override;
+    void close() noexcept override;
 
     LRESULT handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -210,7 +210,7 @@ bool Win32Window::set_size(WindowSize size, std::string& error) {
     return true;
 }
 
-NativeWindowHandle Win32Window::native_handle() const {
+NativeWindowHandle Win32Window::native_handle() const noexcept {
     return {NativeWindowKind::Win32, reinterpret_cast<std::uintptr_t>(hwnd_)};
 }
 
@@ -228,7 +228,7 @@ void Win32Window::set_resize_callback(ResizeCallback callback) {
     resize_callback_ = std::move(callback);
 }
 
-void Win32Window::close() {
+void Win32Window::close() noexcept {
     resize_callback_ = nullptr;
     close_requested_ = true;
     if (hwnd_ != nullptr) {

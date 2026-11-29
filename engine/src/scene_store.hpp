@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
-#include <vector>
 
 #include "asset/loader.hpp"
 
@@ -77,7 +76,13 @@ public:
     [[nodiscard]] SceneData* find(std::uint64_t id) noexcept;
     [[nodiscard]] const SceneData* find(std::uint64_t id) const noexcept;
 
-    [[nodiscard]] std::vector<std::uint64_t> ids() const;
+    // Invokes `function` with each stored scene ID. Iterating the map directly
+    // keeps the noexcept shutdown path allocation-free.
+    template <typename Function> void for_each_id(Function function) const {
+        for (const auto& entry : scenes_) {
+            function(entry.first);
+        }
+    }
 
     // Empties the store without resetting the ID counter.
     void clear() noexcept;

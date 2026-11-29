@@ -118,7 +118,7 @@ public:
         return running;
     }
 
-    aurora::WindowSize size() const override {
+    aurora::WindowSize size() const noexcept override {
         return kTestWindowSize;
     }
 
@@ -127,7 +127,7 @@ public:
         return false;
     }
 
-    aurora::NativeWindowHandle native_handle() const override {
+    aurora::NativeWindowHandle native_handle() const noexcept override {
         return kTestWindow;
     }
 
@@ -141,7 +141,7 @@ public:
         resize_callback_ = std::move(callback);
     }
 
-    void close() override {
+    void close() noexcept override {
         ++trace_->close_calls;
         trace_->events.push_back("window.close");
     }

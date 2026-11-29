@@ -67,7 +67,7 @@ public:
     [[nodiscard]] virtual bool pump_events() = 0;
 
     // Current client-area size in pixels; zero while the window is minimized.
-    [[nodiscard]] virtual WindowSize size() const = 0;
+    [[nodiscard]] virtual WindowSize size() const noexcept = 0;
 
     // Requests a new client-area size from the window system. The platform may
     // apply it asynchronously: the new size arrives through the resize callback
@@ -77,7 +77,7 @@ public:
     [[nodiscard]] virtual bool set_size(WindowSize size, std::string& error) = 0;
 
     // Native handle suitable for handing to the renderer.
-    [[nodiscard]] virtual NativeWindowHandle native_handle() const = 0;
+    [[nodiscard]] virtual NativeWindowHandle native_handle() const noexcept = 0;
 
     // Changes the window title. Ignored once the window is closed.
     virtual void set_title(std::string title) = 0;
@@ -87,7 +87,7 @@ public:
     virtual void set_resize_callback(ResizeCallback callback) = 0;
 
     // Destroys the native window. Safe to call more than once.
-    virtual void close() = 0;
+    virtual void close() noexcept = 0;
 };
 
 }  // namespace aurora

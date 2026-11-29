@@ -70,14 +70,14 @@ public:
     static std::unique_ptr<X11Window> create(const WindowDesc& desc, std::string& error);
 
     bool pump_events() override;
-    [[nodiscard]] WindowSize size() const override {
+    [[nodiscard]] WindowSize size() const noexcept override {
         return size_;
     }
     bool set_size(WindowSize size, std::string& error) override;
-    [[nodiscard]] NativeWindowHandle native_handle() const override;
+    [[nodiscard]] NativeWindowHandle native_handle() const noexcept override;
     void set_title(std::string title) override;
     void set_resize_callback(ResizeCallback callback) override;
-    void close() override;
+    void close() noexcept override;
 
 private:
     bool create_native(const WindowDesc& desc, std::string& error);
@@ -223,7 +223,7 @@ bool X11Window::set_size(WindowSize size, std::string& error) {
     return true;
 }
 
-NativeWindowHandle X11Window::native_handle() const {
+NativeWindowHandle X11Window::native_handle() const noexcept {
     return {NativeWindowKind::X11, static_cast<std::uintptr_t>(window_),
             reinterpret_cast<std::uintptr_t>(display_)};
 }
@@ -251,7 +251,7 @@ void X11Window::set_resize_callback(ResizeCallback callback) {
     resize_callback_ = std::move(callback);
 }
 
-void X11Window::close() {
+void X11Window::close() noexcept {
     resize_callback_ = nullptr;
     close_requested_ = true;
     if (display_ != nullptr) {

@@ -520,7 +520,7 @@ EngineStatus Engine::clear_node_light(SceneHandle scene, NodeHandle node, std::s
     return EngineStatus::Ok;
 }
 
-std::vector<NodeHandle> Engine::lights(SceneHandle scene) const noexcept {
+std::vector<NodeHandle> Engine::lights(SceneHandle scene) const {
     std::vector<NodeHandle> result;
     const detail::SceneData* data = find_scene(*scenes_, scene.value_);
     if (data == nullptr) {
@@ -549,7 +549,7 @@ EngineStatus Engine::attach_mesh(SceneHandle scene, NodeHandle node, MeshHandle 
     return EngineStatus::Ok;
 }
 
-std::vector<MeshHandle> Engine::meshes(SceneHandle scene) const noexcept {
+std::vector<MeshHandle> Engine::meshes(SceneHandle scene) const {
     std::vector<MeshHandle> result;
     const detail::SceneData* data = find_scene(*scenes_, scene.value_);
     if (data == nullptr) {
@@ -625,10 +625,7 @@ EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&,
 void Engine::shutdown_impl() noexcept {}
 
 void Engine::release_all_scenes() noexcept {
-    const std::vector<std::uint64_t> ids = scenes_->ids();
-    for (std::uint64_t id : ids) {
-        release_scene(id);
-    }
+    scenes_->for_each_id([this](std::uint64_t id) { release_scene(id); });
     scenes_->clear();
 }
 

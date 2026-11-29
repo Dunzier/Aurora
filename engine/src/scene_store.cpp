@@ -51,16 +51,6 @@ const SceneData* SceneStore::find(std::uint64_t id) const noexcept {
     return iterator == scenes_.end() ? nullptr : &iterator->second;
 }
 
-std::vector<std::uint64_t> SceneStore::ids() const {
-    std::vector<std::uint64_t> result;
-    result.reserve(scenes_.size());
-    for (const auto& [id, data] : scenes_) {
-        static_cast<void>(data);
-        result.push_back(id);
-    }
-    return result;
-}
-
 void SceneStore::clear() noexcept {
     scenes_.clear();
 }

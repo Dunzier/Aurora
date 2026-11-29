@@ -102,15 +102,20 @@ struct EngineDesc {
 // The Aurora engine. Hosts own the Window; the engine creates the Vulkan
 // objects that render into it.
 //
-// The lifecycle is create -> initialize -> (render_frame | resize)* ->
-// shutdown. initialize, render_frame, and resize return a status and fill
-// `error` with a human-readable message on failure. A frame that fails stops
-// rendering: later frames return the same VulkanError until shutdown, because
-// the engine does not recover a lost device or an inconsistent swapchain.
-// shutdown is idempotent, so hosts may call it after a failed initialize and
-// more than once on the normal path. After shutdown the engine may be
-// initialized again, which creates fresh Vulkan objects for the same or a
-// different window.
+// The lifecycle is create -> initialize -> (render_frame | render_scene |
+// resize)* -> shutdown. Calls that return an EngineStatus fill `error` with a
+// human-readable message on failure. A frame that fails stops rendering: later
+// frames return the same VulkanError until shutdown, because the engine does not
+// recover a lost device or an inconsistent swapchain. shutdown is idempotent,
+// so hosts may call it after a failed initialize and more than once on the
+// normal path. After shutdown the engine may be initialized again, which
+// creates fresh Vulkan objects for the same or a different window.
+//
+// Scene settings — Exposure, Bloom intensity, Environment, and Environment
+// intensity and rotation — belong to one Scene. The MSAA sample count is engine
+// state and persists across shutdown.
+//
+// Every call that takes `error` clears it first and leaves it empty on success.
 //
 // The engine is single-threaded: call its functions from the thread that owns
 // the window's platform connection.
@@ -129,9 +134,10 @@ public:
 
     // Creates the Vulkan instance, surface, device, and graphics/present
     // queue. On failure the engine releases anything it created and remains
-    // uninitialized. A missing loader, a loader older than Vulkan 1.3, or a
-    // device that lacks the required 1.3 features returns VulkanError with a
-    // descriptive message before any frame is rendered.
+    // uninitialized. A loader older than Vulkan 1.3, or a device that lacks the
+    // required 1.3 features, returns VulkanError with a descriptive message
+    // before any frame is rendered; Windows also reports a missing loader this
+    // way.
     [[nodiscard]] virtual EngineStatus initialize(const EngineDesc& desc, std::string& error) = 0;
 
     // Renders one frame: acquires a swapchain image, clears it, and presents
@@ -185,16 +191,18 @@ public:
     // swapchain, and presents. While multisampling, the Skybox and meshes
     // render into a multisampled image that is resolved into the HDR target
     // first. It follows the same acquire/present, resize, minimize, and
-    // failure behaviour as render_frame. The scene must belong to this engine.
-    // A scene without an active camera renders only the clear colour.
+    // failure behaviour as render_frame. It requires an initialized engine
+    // (NotInitialized otherwise), and the scene must belong to this engine
+    // (InvalidArgument otherwise); a scene without an active camera renders
+    // only the clear colour.
     [[nodiscard]] virtual EngineStatus render_scene(SceneHandle scene, std::string& error);
 
     // Scene creation is CPU-side and legal before initialize. Each call
     // assigns a fresh scene ID; IDs are never reused.
     [[nodiscard]] virtual EngineStatus create_scene(SceneHandle& scene, std::string& error);
 
-    // Releases a scene and makes its scene, node, and mesh handles invalid.
-    // Legal before initialize and after initialize.
+    // Releases a scene and makes its scene, node, mesh, and Environment handles
+    // invalid. Legal before initialize and after initialize.
     [[nodiscard]] virtual EngineStatus destroy_scene(SceneHandle scene, std::string& error);
 
     // Sets the Scene's exposure: a finite, positive scale applied to the linear
@@ -231,7 +239,8 @@ public:
     [[nodiscard]] virtual EngineStatus clear_scene_environment(SceneHandle scene,
                                                                std::string& error);
 
-    // The Scene's Environment, or an invalid handle when none is attached.
+    // The Scene's Environment, or an invalid handle when none is attached or
+    // the scene handle is invalid.
     [[nodiscard]] virtual EnvironmentHandle environment(SceneHandle scene) const noexcept;
 
     // Sets the Scene's Environment intensity: a finite, non-negative scale for
@@ -255,12 +264,15 @@ public:
                                                   std::string& error);
 
     // Creates a node under `parent`, or at the scene root when `parent` is
-    // invalid. The new node handle is filled on success.
+    // invalid. The new node handle is filled on success and cleared on failure.
+    // This is CPU-side scene state, so it is legal before initialize.
     [[nodiscard]] virtual EngineStatus create_node(SceneHandle scene, NodeHandle parent,
                                                    NodeHandle& node, std::string& error);
 
     // Assigns a node's local TRS transform. Parent and child transforms compose
-    // as parent * child.
+    // as parent * child. This is CPU-side scene state, so it is legal before
+    // initialize; invalid, stale, and foreign node handles return
+    // InvalidArgument.
     [[nodiscard]] virtual EngineStatus set_node_transform(SceneHandle scene, NodeHandle node,
                                                           const Transform& transform,
                                                           std::string& error);
@@ -283,7 +295,8 @@ public:
                                                                 std::string& error);
 
     // Attaches an imported mesh to a node, replacing any mesh already there.
-    // Meshes and nodes must belong to the same scene.
+    // Meshes and nodes must belong to the same scene. This is CPU-side scene
+    // state, so it is legal before initialize.
     [[nodiscard]] virtual EngineStatus attach_mesh(SceneHandle scene, NodeHandle node,
                                                    MeshHandle mesh, std::string& error);
 
@@ -294,23 +307,27 @@ public:
                                                       const DirectionalLight& light,
                                                       std::string& error);
 
-    // Removes a node's light. A valid node without a light returns Ok.
+    // Removes a node's light. A valid node without a light returns Ok. This is
+    // CPU-side scene state, so it is legal before initialize.
     [[nodiscard]] virtual EngineStatus clear_node_light(SceneHandle scene, NodeHandle node,
                                                         std::string& error);
 
     // Every light-bearing node in node order. Invalid scenes return an empty
-    // list.
-    [[nodiscard]] virtual std::vector<NodeHandle> lights(SceneHandle scene) const noexcept;
+    // list. The returned vector is newly allocated.
+    [[nodiscard]] virtual std::vector<NodeHandle> lights(SceneHandle scene) const;
 
     // Every mesh imported into the scene, including meshes no node uses yet.
-    // Invalid scenes return an empty list.
-    [[nodiscard]] virtual std::vector<MeshHandle> meshes(SceneHandle scene) const noexcept;
+    // Invalid scenes return an empty list. The returned vector is newly
+    // allocated.
+    [[nodiscard]] virtual std::vector<MeshHandle> meshes(SceneHandle scene) const;
 
-    // The scene's active camera node, or an invalid handle when it has none.
+    // The scene's active camera node, or an invalid handle when it has none or
+    // the scene handle is invalid.
     [[nodiscard]] virtual NodeHandle active_camera(SceneHandle scene) const noexcept;
 
     // Releases every Vulkan object and every scene. Safe before initialize and
-    // safe to call more than once. Scene, node, and mesh handles become invalid.
+    // safe to call more than once. Scene, node, mesh, and Environment handles
+    // become invalid.
     void shutdown() noexcept;
 
     // The device selected by initialize; empty until initialization succeeds.

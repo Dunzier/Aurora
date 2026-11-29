@@ -8,8 +8,8 @@ namespace aurora {
 
 class Engine;
 
-// A directional light attached to a Node. Direction is the Node's local -Z;
-// the Node's scale is ignored. Colour is linear RGB and intensity is
+// A Directional light component attached to a Node. Direction is the Node's
+// local -Z; the Node's scale is ignored. Colour is linear RGB and intensity is
 // illuminance in lux.
 struct DirectionalLight {
     Vec3 color{1.0f, 1.0f, 1.0f};

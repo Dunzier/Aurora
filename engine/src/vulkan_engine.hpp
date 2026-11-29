@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "gpu_timing.hpp"
+#include "tonemap.hpp"
 
 namespace aurora::detail {
 

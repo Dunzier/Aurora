@@ -21,17 +21,6 @@ VkExtent2D choose_extent(const VkSurfaceCapabilitiesKHR& capabilities, WindowSiz
     return extent;
 }
 
-bool is_srgb_format(VkFormat format) {
-    switch (format) {
-        case VK_FORMAT_B8G8R8A8_SRGB:
-        case VK_FORMAT_R8G8B8A8_SRGB:
-        case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
-            return true;
-        default:
-            return false;
-    }
-}
-
 // Prefers an SRGB format with nonlinear SRGB color space; falls back to the
 // first format the surface offers.
 VkSurfaceFormatKHR choose_surface_format(const std::vector<VkSurfaceFormatKHR>& formats) {

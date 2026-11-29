@@ -126,10 +126,10 @@ struct PassQueryRange {
                                        std::span<GraphImage> images, VkExtent2D extent,
                                        std::string& error, const PassQueryRange* queries = nullptr);
 
-// Owns the frame graph's persistent images: the swapchain-sized depth image,
-// recreated on resize, and the fixed-size four-layer shadow map. Both keep
-// their layouts across frames. The device must be idle before destroy or
-// recreate.
+// Owns the frame graph's persistent images: the swapchain-sized HDR colour
+// target and depth image, recreated on resize, and the fixed-size four-layer
+// shadow map. All keep their layouts across frames. The device must be idle
+// before destroy or recreate.
 class GraphResourcePool {
 public:
     GraphResourcePool() = default;
@@ -141,6 +141,24 @@ public:
                               std::string& error);
     [[nodiscard]] bool recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error);
     void destroy(VkDevice device) noexcept;
+
+    // The scene pass renders linear radiance into the 16-bit float target and
+    // the tone-mapping pass samples it.
+    [[nodiscard]] static constexpr VkFormat hdr_format() noexcept {
+        return VK_FORMAT_R16G16B16A16_SFLOAT;
+    }
+    [[nodiscard]] const GraphImage& hdr() const noexcept {
+        return hdr_;
+    }
+    [[nodiscard]] bool hdr_written() const noexcept {
+        return hdr_written_;
+    }
+
+    // Records that a frame used the HDR target and left it in `layout`.
+    void record_hdr_use(VkImageLayout layout) noexcept {
+        hdr_.layout = layout;
+        hdr_written_ = true;
+    }
 
     [[nodiscard]] VkFormat depth_format() const noexcept {
         return depth_format_;
@@ -189,12 +207,18 @@ public:
     }
 
 private:
+    [[nodiscard]] bool create_hdr(VkDevice device, VkExtent2D extent, std::string& error);
+    void destroy_hdr(VkDevice device) noexcept;
     [[nodiscard]] bool create_depth(VkDevice device, VkExtent2D extent, std::string& error);
     void destroy_depth(VkDevice device) noexcept;
     [[nodiscard]] bool create_shadow(VkDevice device, std::string& error);
     void destroy_shadow(VkDevice device) noexcept;
 
     VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
+    GraphImage hdr_{};
+    VkDeviceMemory hdr_memory_ = VK_NULL_HANDLE;
+    bool hdr_written_ = false;
+
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
     GraphImage depth_{};
     VkDeviceMemory depth_memory_ = VK_NULL_HANDLE;

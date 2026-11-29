@@ -95,4 +95,18 @@ inline std::string api_version_string(std::uint32_t version) {
            std::to_string(VK_API_VERSION_PATCH(version));
 }
 
+// True for 8-bit sRGB surface formats: the attachment encodes stored values
+// itself, so a pass writes linear colour. Other formats need the transfer
+// applied in the shader.
+inline bool is_srgb_format(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_B8G8R8A8_SRGB:
+        case VK_FORMAT_R8G8B8A8_SRGB:
+        case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+            return true;
+        default:
+            return false;
+    }
+}
+
 }  // namespace aurora::detail

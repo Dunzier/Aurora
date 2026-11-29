@@ -32,9 +32,9 @@ struct ShadowMap {
 // Owns the Vulkan objects for the PBR scene path: the graphics pipelines,
 // frame and per-material uniform buffers, descriptor layouts and pool, 1x1
 // default textures, and every scene's uploaded vertex/index buffers, sRGB and
-// linear texture variants, and material descriptor sets. The frame graph pool
-// owns the depth image the pipelines render against and the shadow map the
-// shadow pass fills.
+// linear texture variants, and material descriptor sets. The scene pipelines
+// render into the frame graph pool's HDR colour target and depth image; the
+// shadow pass fills the pool's shadow map.
 //
 // Callers make the device idle before destroying or recreating the swapchain
 // and before releasing a scene, matching the engine's resource-ownership rule.
@@ -47,17 +47,15 @@ public:
     SceneRenderer& operator=(const SceneRenderer&) = delete;
     ~SceneRenderer() = default;
 
+    // `hdr_format` is the color attachment format of the scene pipelines, not
+    // the swapchain's: tone mapping resolves the frame to the swapchain.
     [[nodiscard]] bool create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
-                              std::uint32_t queue_family, VkFormat color_format,
+                              std::uint32_t queue_family, VkFormat hdr_format,
                               VkFormat depth_format, const ShadowMap& shadow, std::string& error);
 
     // Releases everything. The device must be idle. Safe before create and
     // safe to call more than once.
     void destroy(VkDevice device) noexcept;
-
-    // Recreates the pipelines when the surface format changed. The device must
-    // be idle.
-    [[nodiscard]] bool recreate_swapchain(VkFormat color_format, std::string& error);
 
     // Uploads a scene's meshes and textures. Replaces any resources already
     // associated with the same scene ID.
@@ -192,7 +190,7 @@ private:
     VkPipelineLayout shadow_pipeline_layout_ = VK_NULL_HANDLE;
     ShadowMap shadow_;
     std::array<FrameState, kFramesInFlight> frame_state_{};
-    VkFormat color_format_ = VK_FORMAT_UNDEFINED;
+    VkFormat hdr_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
 
     GpuTexture default_white_srgb_;

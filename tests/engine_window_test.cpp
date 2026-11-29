@@ -1,8 +1,11 @@
 #include <aurora/engine.hpp>
 #include <aurora/window.hpp>
 
+#include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <thread>
 
 #include "harness.hpp"
 #include "win32_test_utils.hpp"
@@ -149,23 +152,30 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
     CHECK_EQ(engine->meshes(scene).size(), std::size_t{1});
     CHECK(engine->active_camera(scene));
 
+    // Exposure is scene state applied by the tone-mapping pass; changing it
+    // between frames is legal and keeps the stable pass order.
+    CHECK(engine->set_scene_exposure(scene, 2.0f, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
     }
 
-    // A synthesized key light makes the imported scene shadow-casting, so its
-    // frames carry both stable scene passes.
+    // A synthesized key light makes the imported scene shadow-casting, and the
+    // scene path renders through the HDR target, so its frames carry the
+    // stable shadow, opaque, and tonemap passes.
     const aurora::GpuTiming& scene_timing = engine->gpu_timing();
     CHECK(scene_timing.available);
     CHECK(scene_timing.total_milliseconds >= 0.0);
-    CHECK_EQ(scene_timing.passes.size(), std::size_t{2});
-    if (scene_timing.passes.size() == 2) {
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{3});
+    if (scene_timing.passes.size() == 3) {
         CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
+        CHECK_STR_EQ(scene_timing.passes[2].name, "tonemap");
     }
 
     const aurora::WindowSize resized = aurora::test::resize_win32_window(*window, 500, 400);
     CHECK(engine->resize(resized, error) == aurora::EngineStatus::Ok);
+    CHECK(engine->set_scene_exposure(scene, 0.5f, error) == aurora::EngineStatus::Ok);
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
     }
@@ -177,6 +187,74 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_a_win32_window) {
 
     engine->shutdown();
     CHECK(engine->meshes(scene).empty());
+    window->close();
+}
+
+AURORA_TEST(engine_exposure_changes_the_presented_image_on_a_win32_window) {
+    std::string error;
+    const auto window = aurora::Window::create(
+        {.title = "Aurora exposure test", .size = {320, 240}, .visible = true}, error);
+    CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+
+    const auto engine = aurora::Engine::create(error);
+    CHECK(engine != nullptr);
+    if (engine == nullptr) {
+        window->close();
+        return;
+    }
+
+    const aurora::EngineDesc desc{.window = window->native_handle(), .size = window->size()};
+    CHECK(engine->initialize(desc, error) == aurora::EngineStatus::Ok);
+
+    const std::filesystem::path asset =
+        std::filesystem::path(AURORA_ASSETS_DIR) / "fixtures/solid.glb";
+    aurora::SceneHandle scene;
+    CHECK(engine->load_scene(asset.string(), scene, error) == aurora::EngineStatus::Ok);
+    CHECK(scene);
+
+    // Renders the centre-filling red fixture at `exposure`, then polls the
+    // presented centre pixel until the compositor has settled on an image that
+    // differs from `previous_red`. FIFO presentation and DWM composition finish
+    // after render_scene returns, so the capture is polled rather than sampled
+    // once. Returns nullopt when no settled image appears before the deadline.
+    const auto presented_red = [&](float exposure,
+                                   std::optional<int> previous_red) -> std::optional<int> {
+        CHECK(engine->set_scene_exposure(scene, exposure, error) == aurora::EngineStatus::Ok);
+        for (int frame = 0; frame < kFramesPerSize; ++frame) {
+            CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        std::optional<int> settled;
+        while (std::chrono::steady_clock::now() < deadline) {
+            aurora::test::WindowCapture capture;
+            if (aurora::test::capture_win32_window(*window, capture)) {
+                const int red = capture.sample(0.5, 0.5).red;
+                if (settled.has_value() && *settled == red &&
+                    (!previous_red.has_value() || *previous_red != red)) {
+                    return settled;
+                }
+                settled = red;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return std::nullopt;
+    };
+
+    const std::optional<int> dark_red = presented_red(0.2f, std::nullopt);
+    const std::optional<int> bright_red =
+        dark_red.has_value() ? presented_red(4.0f, dark_red) : std::nullopt;
+    CHECK(dark_red.has_value());
+    CHECK(bright_red.has_value());
+    if (dark_red.has_value() && bright_red.has_value()) {
+        // Exposure scales the linear image before the ACES curve, so the same
+        // scene must present materially brighter at the higher exposure.
+        CHECK(*bright_red > *dark_red + 40);
+    }
+
+    engine->shutdown();
     window->close();
 }
 

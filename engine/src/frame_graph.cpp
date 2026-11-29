@@ -395,6 +395,9 @@ VkImageLayout depth_attachment_layout(const GraphImage& image) {
 bool GraphResourcePool::create(VkPhysicalDevice physical_device, VkDevice device, VkExtent2D extent,
                                std::string& error) {
     physical_device_ = physical_device;
+    if (!create_hdr(device, extent, error)) {
+        return false;
+    }
     if (!create_depth(device, extent, error)) {
         return false;
     }
@@ -402,11 +405,16 @@ bool GraphResourcePool::create(VkPhysicalDevice physical_device, VkDevice device
 }
 
 bool GraphResourcePool::recreate_swapchain(VkDevice device, VkExtent2D extent, std::string& error) {
+    destroy_hdr(device);
     destroy_depth(device);
+    if (!create_hdr(device, extent, error)) {
+        return false;
+    }
     return create_depth(device, extent, error);
 }
 
 void GraphResourcePool::destroy(VkDevice device) noexcept {
+    destroy_hdr(device);
     destroy_depth(device);
     destroy_shadow(device);
     physical_device_ = VK_NULL_HANDLE;
@@ -420,6 +428,102 @@ VkImageLayout GraphResourcePool::depth_layout() const noexcept {
 
 VkImageLayout GraphResourcePool::shadow_layout() const noexcept {
     return depth_attachment_layout(shadow_);
+}
+
+bool GraphResourcePool::create_hdr(VkDevice device, VkExtent2D extent, std::string& error) {
+    if (extent.width == 0 || extent.height == 0) {
+        error = "cannot create an HDR colour target for an empty extent";
+        return false;
+    }
+    // The HDR scene target is required, so initialization reports a device
+    // that cannot render into it instead of silently falling back to LDR.
+    VkFormatProperties format_properties{};
+    vkGetPhysicalDeviceFormatProperties(physical_device_, hdr_format(), &format_properties);
+    if ((format_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) == 0) {
+        error = "the device cannot render to VK_FORMAT_R16G16B16A16_SFLOAT, which the HDR "
+                "scene target requires";
+        return false;
+    }
+
+    VkImageCreateInfo image_info{};
+    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image_info.imageType = VK_IMAGE_TYPE_2D;
+    image_info.format = hdr_format();
+    image_info.extent = {extent.width, extent.height, 1};
+    image_info.mipLevels = 1;
+    image_info.arrayLayers = 1;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkResult result = vkCreateImage(device, &image_info, nullptr, &hdr_.image);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateImage", result);
+        return false;
+    }
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device, hdr_.image, &requirements);
+    const std::uint32_t memory_type = find_memory_type(
+        physical_device_, requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memory_type == std::numeric_limits<std::uint32_t>::max()) {
+        error = "no device-local memory type for the HDR colour target";
+        destroy_hdr(device);
+        return false;
+    }
+    VkMemoryAllocateInfo allocation{};
+    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = memory_type;
+    result = vkAllocateMemory(device, &allocation, nullptr, &hdr_memory_);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkAllocateMemory", result);
+        destroy_hdr(device);
+        return false;
+    }
+    result = vkBindImageMemory(device, hdr_.image, hdr_memory_, 0);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkBindImageMemory", result);
+        destroy_hdr(device);
+        return false;
+    }
+
+    VkImageViewCreateInfo view_info{};
+    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_info.image = hdr_.image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = hdr_format();
+    view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    view_info.subresourceRange.levelCount = 1;
+    view_info.subresourceRange.layerCount = 1;
+    result = vkCreateImageView(device, &view_info, nullptr, &hdr_.view);
+    if (result != VK_SUCCESS) {
+        error = vk_failure("vkCreateImageView", result);
+        destroy_hdr(device);
+        return false;
+    }
+    hdr_.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    hdr_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    hdr_written_ = false;
+    return true;
+}
+
+void GraphResourcePool::destroy_hdr(VkDevice device) noexcept {
+    if (device != VK_NULL_HANDLE) {
+        if (hdr_.view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device, hdr_.view, nullptr);
+        }
+        if (hdr_.image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, hdr_.image, nullptr);
+        }
+        if (hdr_memory_ != VK_NULL_HANDLE) {
+            vkFreeMemory(device, hdr_memory_, nullptr);
+        }
+    }
+    hdr_ = GraphImage{};
+    hdr_memory_ = VK_NULL_HANDLE;
+    hdr_written_ = false;
 }
 
 bool GraphResourcePool::create_depth(VkDevice device, VkExtent2D extent, std::string& error) {

@@ -332,6 +332,52 @@ AURORA_TEST(scene_lights_reject_invalid_handles_and_intensity) {
     CHECK(engine.clear_node_light(doomed, stale, error) == aurora::EngineStatus::InvalidArgument);
 }
 
+AURORA_TEST(scene_exposure_is_set_and_validated_without_a_device) {
+    HeadlessEngine engine;
+    std::string error;
+    aurora::SceneHandle scene;
+    CHECK(engine.create_scene(scene, error) == aurora::EngineStatus::Ok);
+
+    // Exposure is scene-level CPU state, so it is legal before initialize.
+    CHECK(engine.set_scene_exposure(scene, 2.0f, error) == aurora::EngineStatus::Ok);
+    CHECK_STR_EQ(error, "");
+    CHECK(engine.set_scene_exposure(scene, 0.5f, error) == aurora::EngineStatus::Ok);
+
+    error.clear();
+    CHECK(engine.set_scene_exposure(scene, 0.0f, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    error.clear();
+    CHECK(engine.set_scene_exposure(scene, -1.0f, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    error.clear();
+    CHECK(engine.set_scene_exposure(scene, std::numeric_limits<float>::quiet_NaN(), error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    error.clear();
+    CHECK(engine.set_scene_exposure(scene, std::numeric_limits<float>::infinity(), error) ==
+          aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    // A default handle and a handle issued by another engine are invalid. Scene
+    // IDs come from one process-wide counter, so a foreign handle never
+    // aliases a local scene.
+    error.clear();
+    CHECK(engine.set_scene_exposure({}, 1.0f, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+    HeadlessEngine other;
+    aurora::SceneHandle foreign;
+    CHECK(other.create_scene(foreign, error) == aurora::EngineStatus::Ok);
+    error.clear();
+    CHECK(engine.set_scene_exposure(foreign, 1.0f, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+
+    // A destroyed scene's handle is stale.
+    CHECK(engine.destroy_scene(scene, error) == aurora::EngineStatus::Ok);
+    error.clear();
+    CHECK(engine.set_scene_exposure(scene, 1.0f, error) == aurora::EngineStatus::InvalidArgument);
+    CHECK(!error.empty());
+}
+
 AURORA_TEST(loaded_assets_without_lights_expose_one_synthesized_key_light) {
     HeadlessEngine engine;
     std::string error;

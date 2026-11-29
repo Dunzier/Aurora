@@ -134,6 +134,21 @@ EngineStatus Engine::destroy_scene(SceneHandle scene, std::string& error) {
     return EngineStatus::Ok;
 }
 
+EngineStatus Engine::set_scene_exposure(SceneHandle scene, float exposure, std::string& error) {
+    error.clear();
+    detail::SceneData* data = find_scene(*scenes_, scene.value_);
+    if (data == nullptr) {
+        error = "invalid scene handle";
+        return EngineStatus::InvalidArgument;
+    }
+    if (!std::isfinite(exposure) || exposure <= 0.0f) {
+        error = "exposure must be finite and greater than zero";
+        return EngineStatus::InvalidArgument;
+    }
+    data->exposure = exposure;
+    return EngineStatus::Ok;
+}
+
 EngineStatus Engine::load_scene(std::string_view path, SceneHandle& scene, std::string& error) {
     error.clear();
     scene = SceneHandle{};
@@ -345,7 +360,7 @@ EngineStatus Engine::render_scene(SceneHandle scene, std::string& error) {
         error = "invalid scene handle";
         return EngineStatus::InvalidArgument;
     }
-    return render_scene_data(scene.value_, data->data, error);
+    return render_scene_data(scene.value_, data->data, data->exposure, error);
 }
 
 bool Engine::is_initialized() const noexcept {
@@ -358,7 +373,7 @@ EngineStatus Engine::upload_scene(std::uint64_t, const asset::LoadedScene&, std:
 
 void Engine::release_scene(std::uint64_t) noexcept {}
 
-EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&,
+EngineStatus Engine::render_scene_data(std::uint64_t, const asset::LoadedScene&, float,
                                        std::string& error) {
     error = "this engine backend cannot render scenes";
     return EngineStatus::UnsupportedPlatform;

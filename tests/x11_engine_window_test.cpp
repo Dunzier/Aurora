@@ -91,6 +91,7 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
     CHECK(engine->active_camera(scene));
     CHECK_EQ(engine->meshes(scene).size(), std::size_t{1});
 
+    CHECK(engine->set_scene_exposure(scene, 2.0f, error) == aurora::EngineStatus::Ok);
     for (int frame = 0; frame < kFramesPerSize; ++frame) {
         CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
     }
@@ -98,10 +99,11 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
     const aurora::GpuTiming& scene_timing = engine->gpu_timing();
     CHECK(scene_timing.available);
     CHECK(scene_timing.total_milliseconds >= 0.0);
-    CHECK_EQ(scene_timing.passes.size(), std::size_t{2});
-    if (scene_timing.passes.size() == 2) {
+    CHECK_EQ(scene_timing.passes.size(), std::size_t{3});
+    if (scene_timing.passes.size() == 3) {
         CHECK_STR_EQ(scene_timing.passes[0].name, "shadow");
         CHECK_STR_EQ(scene_timing.passes[1].name, "opaque");
+        CHECK_STR_EQ(scene_timing.passes[2].name, "tonemap");
     }
 
     Display* display = XOpenDisplay(nullptr);
@@ -110,6 +112,7 @@ AURORA_TEST(engine_loads_and_renders_a_scene_on_an_x11_window) {
         const auto xwindow = static_cast<::Window>(window->native_handle().value);
         CHECK(resize_x11_window(display, xwindow, 500, 400));
         CHECK(engine->resize({500, 400}, error) == aurora::EngineStatus::Ok);
+        CHECK(engine->set_scene_exposure(scene, 0.5f, error) == aurora::EngineStatus::Ok);
         for (int frame = 0; frame < kFramesPerSize; ++frame) {
             CHECK(engine->render_scene(scene, error) == aurora::EngineStatus::Ok);
         }

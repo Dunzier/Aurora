@@ -97,26 +97,30 @@ AURORA_TEST(gpu_timing_averages_only_the_last_sixty_frames) {
 AURORA_TEST(gpu_timing_keeps_pass_names_in_first_seen_order) {
     GpuTimingAccumulator accumulator;
     accumulator.set_supported(true);
-    const std::array<GpuPassTiming, 2> scene_frame{
-        {GpuPassTiming{"shadow", 1.0}, GpuPassTiming{"opaque", 3.0}}};
-    accumulator.add_frame(4.0, scene_frame);
+    // A scene frame records the stable pass order: shadow, opaque, tonemap.
+    const std::array<GpuPassTiming, 3> scene_frame{{GpuPassTiming{"shadow", 1.0},
+                                                    GpuPassTiming{"opaque", 3.0},
+                                                    GpuPassTiming{"tonemap", 0.25}}};
+    accumulator.add_frame(4.25, scene_frame);
     const auto clear_frame = one_pass("clear", 0.5);
     accumulator.add_frame(0.5, clear_frame);
     const auto shadow_only = one_pass("shadow", 2.0);
     accumulator.add_frame(2.0, shadow_only);
 
     const aurora::GpuTiming snapshot = accumulator.snapshot();
-    CHECK_EQ(snapshot.passes.size(), std::size_t{3});
-    if (snapshot.passes.size() != 3) {
+    CHECK_EQ(snapshot.passes.size(), std::size_t{4});
+    if (snapshot.passes.size() != 4) {
         return;
     }
     // Passes keep the order in which they first ran within the window.
     CHECK_STR_EQ(snapshot.passes[0].name, "shadow");
     CHECK_STR_EQ(snapshot.passes[1].name, "opaque");
-    CHECK_STR_EQ(snapshot.passes[2].name, "clear");
+    CHECK_STR_EQ(snapshot.passes[2].name, "tonemap");
+    CHECK_STR_EQ(snapshot.passes[3].name, "clear");
     // Each pass averages over the frames that recorded it, so a pass absent
     // from a frame does not dilute its mean.
     CHECK_NEAR(snapshot.passes[0].milliseconds, 1.5, 1e-9);
     CHECK_NEAR(snapshot.passes[1].milliseconds, 3.0, 1e-9);
-    CHECK_NEAR(snapshot.passes[2].milliseconds, 0.5, 1e-9);
+    CHECK_NEAR(snapshot.passes[2].milliseconds, 0.25, 1e-9);
+    CHECK_NEAR(snapshot.passes[3].milliseconds, 0.5, 1e-9);
 }

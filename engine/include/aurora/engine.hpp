@@ -59,7 +59,8 @@ struct DeviceInfo {
 
 // The GPU time one frame's pass spent, averaged over recent frames. `name` is
 // the pass's stable label: "clear" for a frame without a scene, "shadow" for
-// the cascaded shadow pass, and "opaque" for the scene shading pass.
+// the cascaded shadow pass, "opaque" for the scene shading pass, and "tonemap"
+// for the pass that resolves the scene to the swapchain.
 struct GpuPassTiming {
     std::string name;
     double milliseconds = 0.0;
@@ -127,8 +128,9 @@ public:
     // frame. A negative dimension is invalid and returns InvalidArgument.
     [[nodiscard]] virtual EngineStatus resize(WindowSize size, std::string& error) = 0;
 
-    // Renders one imported scene: clears the swapchain, draws the scene's
-    // meshes with the active camera, and presents. It follows the same
+    // Renders one imported scene: draws the scene's meshes with the active
+    // camera into an HDR target, applies the scene's exposure and the ACES
+    // tone-mapping curve to the swapchain, and presents. It follows the same
     // acquire/present, resize, and minimize behaviour as render_frame. The
     // scene must belong to this engine. A scene without an active camera
     // renders only the clear colour.
@@ -141,6 +143,13 @@ public:
     // Releases a scene and makes its scene, node, and mesh handles invalid.
     // Legal before initialize and after initialize.
     [[nodiscard]] virtual EngineStatus destroy_scene(SceneHandle scene, std::string& error);
+
+    // Sets the Scene's exposure: a finite, positive scale applied to the linear
+    // scene image before tone mapping. The default is 1.0. Exposure is CPU-side
+    // scene state, so it is legal before initialize; invalid, stale, and
+    // foreign scene handles return InvalidArgument.
+    [[nodiscard]] virtual EngineStatus set_scene_exposure(SceneHandle scene, float exposure,
+                                                          std::string& error);
 
     // Loads a .gltf or .glb asset synchronously and adopts its default scene.
     // Requires an initialized engine. Returns IoError for filesystem failures
@@ -206,8 +215,9 @@ private:
     [[nodiscard]] virtual EngineStatus
     upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene, std::string& error);
     virtual void release_scene(std::uint64_t scene_id) noexcept;
-    [[nodiscard]] virtual EngineStatus
-    render_scene_data(std::uint64_t scene_id, const asset::LoadedScene& scene, std::string& error);
+    [[nodiscard]] virtual EngineStatus render_scene_data(std::uint64_t scene_id,
+                                                         const asset::LoadedScene& scene,
+                                                         float exposure, std::string& error);
     virtual void shutdown_impl() noexcept;
 
     void release_all_scenes() noexcept;

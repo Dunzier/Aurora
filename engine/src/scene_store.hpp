@@ -12,12 +12,15 @@ namespace aurora::detail {
 
 struct SceneData {
     asset::LoadedScene data;
+    // The linear scale applied to the scene image before tone mapping.
+    float exposure = 1.0F;
 };
 
-// Owns the CPU side of every scene. Scene IDs are allocated monotonically and
-// never reused, including across shutdown. Node and mesh handles pack the
-// owning scene ID into their high 32 bits so a handle can be validated against
-// the scene that owns it.
+// Owns the CPU side of every scene. Scene IDs come from one process-wide
+// counter, so they are unique across engines and never reused, including
+// across shutdown. Node and mesh handles pack the owning scene ID into their
+// high 32 bits so a handle can be validated against the scene that owns it,
+// and a handle issued by another engine never aliases a local scene.
 class SceneStore {
 public:
     static constexpr std::uint64_t kMaxSceneId = 0xFFFFFFFFULL;
@@ -49,8 +52,8 @@ public:
         return static_cast<std::size_t>(handle & 0xFFFFFFFFULL);
     }
 
-    // Allocates a scene ID and stores an empty scene. Returns false when the ID
-    // space is exhausted, which cannot happen in practice.
+    // Allocates a process-unique scene ID and stores an empty scene. Returns
+    // false when the ID space is exhausted, which cannot happen in practice.
     [[nodiscard]] bool create(std::uint64_t& id, std::string& error);
 
     void erase(std::uint64_t id) noexcept;
@@ -66,7 +69,6 @@ public:
 
 private:
     std::unordered_map<std::uint64_t, SceneData> scenes_;
-    std::uint64_t next_id_ = 1;
 };
 
 }  // namespace aurora::detail

@@ -146,13 +146,13 @@ VkSamplerMipmapMode mipmap_mode(aurora::asset::MipmapMode mode) {
 }  // namespace
 
 bool SceneRenderer::create(VkPhysicalDevice physical_device, VkDevice device, VkQueue queue,
-                           std::uint32_t queue_family, VkFormat color_format, VkFormat depth_format,
+                           std::uint32_t queue_family, VkFormat hdr_format, VkFormat depth_format,
                            const ShadowMap& shadow, std::string& error) {
     physical_device_ = physical_device;
     device_ = device;
     queue_ = queue;
     queue_family_ = queue_family;
-    color_format_ = color_format;
+    hdr_format_ = hdr_format;
     depth_format_ = depth_format;
     shadow_ = shadow;
 
@@ -336,7 +336,7 @@ bool SceneRenderer::create_frame_uniforms(std::string& error) {
 }
 
 bool SceneRenderer::create_pipelines(std::string& error) {
-    if (color_format_ == VK_FORMAT_UNDEFINED || depth_format_ == VK_FORMAT_UNDEFINED) {
+    if (hdr_format_ == VK_FORMAT_UNDEFINED || depth_format_ == VK_FORMAT_UNDEFINED) {
         error = "cannot create scene pipelines without color and depth formats";
         return false;
     }
@@ -462,7 +462,7 @@ bool SceneRenderer::create_pipelines(std::string& error) {
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &color_format_;
+    rendering.pColorAttachmentFormats = &hdr_format_;
     rendering.depthAttachmentFormat = depth_format_;
 
     const auto build_pipeline = [&](VkCullModeFlags cull_mode, VkPipeline& pipeline) {
@@ -1368,18 +1368,6 @@ void SceneRenderer::release_all_scenes() noexcept {
     scenes_.clear();
 }
 
-bool SceneRenderer::recreate_swapchain(VkFormat color_format, std::string& error) {
-    if (color_format != color_format_ || cull_pipeline_ == VK_NULL_HANDLE ||
-        no_cull_pipeline_ == VK_NULL_HANDLE) {
-        destroy_pipelines();
-        color_format_ = color_format;
-        if (!create_pipelines(error)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool SceneRenderer::prepare_frame(std::uint64_t scene_id, const asset::LoadedScene& scene,
                                   std::uint32_t frame_index, VkExtent2D extent,
                                   std::string& error) {
@@ -1773,7 +1761,7 @@ void SceneRenderer::destroy(VkDevice device) noexcept {
     command_buffer_ = VK_NULL_HANDLE;
     shadow_ = ShadowMap{};
     depth_format_ = VK_FORMAT_UNDEFINED;
-    color_format_ = VK_FORMAT_UNDEFINED;
+    hdr_format_ = VK_FORMAT_UNDEFINED;
     physical_device_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;

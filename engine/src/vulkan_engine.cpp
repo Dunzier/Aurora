@@ -330,7 +330,7 @@ private:
                                             std::string& error) override;
     void release_scene(std::uint64_t scene_id) noexcept override;
     [[nodiscard]] EngineStatus render_scene_data(std::uint64_t scene_id,
-                                                 const asset::LoadedScene& scene,
+                                                 const asset::LoadedScene& scene, float exposure,
                                                  std::string& error) override;
     void shutdown_impl() noexcept override;
 
@@ -342,9 +342,10 @@ private:
     // (the frame pauses), or VulkanError when recreation failed.
     [[nodiscard]] std::optional<EngineStatus> ensure_swapchain_for_frame(std::string& error);
     [[nodiscard]] EngineStatus render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
-                                           std::string& error);
+                                           float exposure, std::string& error);
     [[nodiscard]] bool record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
-                                            const asset::LoadedScene* scene, std::string& error);
+                                            const asset::LoadedScene* scene, float exposure,
+                                            std::string& error);
 
     static constexpr std::uint32_t kFramesInFlight = 2;
     static_assert(kFramesInFlight == GpuTimingRecorder::kFramesInFlight,
@@ -370,6 +371,7 @@ private:
     DeviceInfo device_info_{};
     GraphResourcePool graph_resources_;
     SceneRenderer scene_renderer_;
+    ToneMapper tone_mapper_;
     GpuTimingRecorder gpu_timing_;
 };
 
@@ -497,8 +499,11 @@ EngineStatus VulkanEngine::initialize_vulkan(const EngineDesc& desc, std::string
         shadow_map.layer_views[layer] = graph_resources_.shadow_layer_view(layer);
     }
     if (!scene_renderer_.create(physical_device_, device_, queue_, queue_family_,
-                                swapchain_.format(), graph_resources_.depth_format(), shadow_map,
-                                error)) {
+                                graph_resources_.hdr_format(), graph_resources_.depth_format(),
+                                shadow_map, error)) {
+        return fail_initialize();
+    }
+    if (!tone_mapper_.create(device_, swapchain_.format(), graph_resources_.hdr().view, error)) {
         return fail_initialize();
     }
 
@@ -531,7 +536,7 @@ bool VulkanEngine::recreate_swapchain(std::string& error) {
     if (!graph_resources_.recreate_swapchain(device_, swapchain_.extent(), error)) {
         return false;
     }
-    return scene_renderer_.recreate_swapchain(swapchain_.format(), error);
+    return tone_mapper_.recreate_swapchain(swapchain_.format(), graph_resources_.hdr().view, error);
 }
 
 std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string& error) {
@@ -545,7 +550,8 @@ std::optional<EngineStatus> VulkanEngine::ensure_swapchain_for_frame(std::string
 }
 
 bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t scene_id,
-                                        const asset::LoadedScene* scene, std::string& error) {
+                                        const asset::LoadedScene* scene, float exposure,
+                                        std::string& error) {
     constexpr float kClearRed = 0.05F;
     constexpr float kClearGreen = 0.07F;
     constexpr float kClearBlue = 0.13F;
@@ -573,25 +579,28 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     constexpr VkPipelineStageFlags2 kDepthStage =
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
     constexpr VkAccessFlags2 kDepthAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    constexpr std::uint32_t kColorImage = 0;
-    constexpr std::uint32_t kDepthImage = 1;
-    constexpr std::uint32_t kShadowImage = 2;
+    constexpr VkPipelineStageFlags2 kFragmentStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    constexpr VkAccessFlags2 kSampledAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    constexpr std::uint32_t kSwapchainImage = 0;
+    constexpr std::uint32_t kHdrImage = 1;
+    constexpr std::uint32_t kDepthImage = 2;
+    constexpr std::uint32_t kShadowImage = 3;
 
-    GraphImage color_image;
-    color_image.image = swapchain_.images()[image_index];
-    color_image.view = swapchain_.image_views()[image_index];
-    color_image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    color_image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    GraphImage swapchain_image;
+    swapchain_image.image = swapchain_.images()[image_index];
+    swapchain_image.view = swapchain_.image_views()[image_index];
+    swapchain_image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    swapchain_image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    std::vector<GraphImage> images{color_image};
+    std::vector<GraphImage> images{swapchain_image};
     std::vector<ImageDesc> image_descs;
-    ImageDesc color_desc;
-    color_desc.name = "color";
-    color_desc.format = swapchain_.format();
-    color_desc.extent = extent;
-    color_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    color_desc.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    image_descs.push_back(color_desc);
+    ImageDesc swapchain_desc;
+    swapchain_desc.name = "swapchain";
+    swapchain_desc.format = swapchain_.format();
+    swapchain_desc.extent = extent;
+    swapchain_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    swapchain_desc.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    image_descs.push_back(swapchain_desc);
 
     const bool draws_scene = scene != nullptr;
     if (draws_scene &&
@@ -601,6 +610,20 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     const bool shadows = draws_scene && scene_renderer_.shadows_enabled(current_frame_);
 
     if (draws_scene) {
+        images.push_back(graph_resources_.hdr());
+        ImageDesc hdr_desc;
+        hdr_desc.name = "hdr_color";
+        hdr_desc.format = graph_resources_.hdr_format();
+        hdr_desc.extent = extent;
+        hdr_desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        hdr_desc.initial_layout = graph_resources_.hdr().layout;
+        if (graph_resources_.hdr_written()) {
+            // The previous frame's tone-mapping pass left the target readable.
+            hdr_desc.initial_stage = kFragmentStage;
+            hdr_desc.initial_access = kSampledAccess;
+        }
+        image_descs.push_back(hdr_desc);
+
         images.push_back(graph_resources_.depth());
         ImageDesc depth_desc;
         depth_desc.name = "depth";
@@ -625,8 +648,8 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
             shadow_desc.initial_layout = graph_resources_.shadow().layout;
             if (graph_resources_.shadow_written()) {
-                shadow_desc.initial_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-                shadow_desc.initial_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                shadow_desc.initial_stage = kFragmentStage;
+                shadow_desc.initial_access = kSampledAccess;
             }
             image_descs.push_back(shadow_desc);
         }
@@ -638,12 +661,25 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     clear.color.float32[2] = kClearBlue;
     clear.color.float32[3] = kClearAlpha;
 
-    GraphAttachment color_attachment;
-    color_attachment.image_index = kColorImage;
-    color_attachment.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color_attachment.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    color_attachment.store = VK_ATTACHMENT_STORE_OP_STORE;
-    color_attachment.clear_value = clear;
+    GraphAttachment clear_attachment;
+    clear_attachment.image_index = kSwapchainImage;
+    clear_attachment.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    clear_attachment.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    clear_attachment.store = VK_ATTACHMENT_STORE_OP_STORE;
+    clear_attachment.clear_value = clear;
+
+    // The HDR target is cleared to the scene background colour; the scene
+    // draws over it and tone mapping resolves the frame to the swapchain.
+    GraphAttachment hdr_attachment = clear_attachment;
+    hdr_attachment.image_index = kHdrImage;
+
+    // Tone mapping covers every swapchain pixel, so its contents are
+    // discarded rather than cleared.
+    GraphAttachment swapchain_attachment;
+    swapchain_attachment.image_index = kSwapchainImage;
+    swapchain_attachment.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    swapchain_attachment.load = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    swapchain_attachment.store = VK_ATTACHMENT_STORE_OP_STORE;
 
     std::vector<PassDesc> pass_descs;
     std::vector<GraphPass> graph_passes;
@@ -665,16 +701,14 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
 
     PassDesc pass_desc;
     GraphPass pass;
-    pass.color = color_attachment;
     if (draws_scene) {
         pass_desc.name = "opaque";
         if (shadows) {
             pass_desc.reads.push_back({kShadowImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT});
+                                       kFragmentStage, kSampledAccess});
         }
         pass_desc.writes.push_back(
-            {kColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+            {kHdrImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
         pass_desc.writes.push_back(
             {kDepthImage, graph_resources_.depth_layout(), kDepthStage, kDepthAccess});
 
@@ -684,6 +718,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         depth_attachment.load = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth_attachment.store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth_attachment.clear_value.depthStencil = {1.0F, 0};
+        pass.color = hdr_attachment;
         pass.depth = depth_attachment;
         pass.record = [this, scene_id, scene, extent](VkCommandBuffer command_buffer,
                                                       std::string& record_error) {
@@ -693,10 +728,28 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     } else {
         pass_desc.name = "clear";
         pass_desc.writes.push_back(
-            {kColorImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+            {kSwapchainImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        pass.color = clear_attachment;
     }
     pass_descs.push_back(std::move(pass_desc));
     graph_passes.push_back(std::move(pass));
+
+    if (draws_scene) {
+        PassDesc tonemap_desc;
+        tonemap_desc.name = "tonemap";
+        tonemap_desc.reads.push_back(
+            {kHdrImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kFragmentStage, kSampledAccess});
+        tonemap_desc.writes.push_back(
+            {kSwapchainImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorStage, kColorAccess});
+        GraphPass tonemap_pass;
+        tonemap_pass.color = swapchain_attachment;
+        tonemap_pass.record = [this, exposure, extent](VkCommandBuffer command_buffer,
+                                                       std::string& record_error) {
+            return tone_mapper_.render(command_buffer, exposure, extent, record_error);
+        };
+        pass_descs.push_back(std::move(tonemap_desc));
+        graph_passes.push_back(std::move(tonemap_pass));
+    }
 
     FramePlan plan;
     if (!build_frame_plan(image_descs, pass_descs, plan, error)) {
@@ -710,6 +763,7 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
         return false;
     }
     if (draws_scene) {
+        graph_resources_.record_hdr_use(images[kHdrImage].layout);
         graph_resources_.record_depth_use(images[kDepthImage].layout);
         if (shadows) {
             graph_resources_.record_shadow_use(images[kShadowImage].layout);
@@ -719,8 +773,8 @@ bool VulkanEngine::record_frame_command(std::uint32_t image_index, std::uint64_t
     // Presentation is outside the frame graph: the swapchain image leaves the
     // graph in the last layout the plan gave it.
     const PlannedBarrier present{
-        .image_index = kColorImage,
-        .old_layout = images[kColorImage].layout,
+        .image_index = kSwapchainImage,
+        .old_layout = images[kSwapchainImage].layout,
         .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         .src_stage = kColorStage,
         .src_access = kColorAccess,
@@ -747,11 +801,11 @@ EngineStatus VulkanEngine::render_frame(std::string& error) {
         error = "render_frame requires initialize";
         return EngineStatus::NotInitialized;
     }
-    return render_impl(0, nullptr, error);
+    return render_impl(0, nullptr, 1.0F, error);
 }
 
 EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::LoadedScene* scene,
-                                       std::string& error) {
+                                       float exposure, std::string& error) {
     if (minimized_) {
         return EngineStatus::Ok;
     }
@@ -808,7 +862,7 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
         return EngineStatus::VulkanError;
     }
 
-    if (!record_frame_command(image_index, scene_id, scene, error)) {
+    if (!record_frame_command(image_index, scene_id, scene, exposure, error)) {
         return EngineStatus::VulkanError;
     }
     const VkCommandBuffer command_buffer = command_buffers_[current_frame_];
@@ -861,8 +915,9 @@ EngineStatus VulkanEngine::render_impl(std::uint64_t scene_id, const asset::Load
 }
 
 EngineStatus VulkanEngine::render_scene_data(std::uint64_t scene_id,
-                                             const asset::LoadedScene& scene, std::string& error) {
-    return render_impl(scene_id, &scene, error);
+                                             const asset::LoadedScene& scene, float exposure,
+                                             std::string& error) {
+    return render_impl(scene_id, &scene, exposure, error);
 }
 
 EngineStatus VulkanEngine::upload_scene(std::uint64_t scene_id, const asset::LoadedScene& scene,
@@ -913,6 +968,7 @@ void VulkanEngine::shutdown_impl() noexcept {
     }
     gpu_timing_.destroy(device_);
     scene_renderer_.destroy(device_);
+    tone_mapper_.destroy(device_);
     graph_resources_.destroy(device_);
     if (device_ != VK_NULL_HANDLE) {
         swapchain_.destroy(device_);

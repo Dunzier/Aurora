@@ -1,13 +1,25 @@
 #include "scene_store.hpp"
 
+#include <atomic>
+
 namespace aurora::detail {
+namespace {
+
+// Engines may live on different threads, so the shared counter is atomic.
+std::atomic<std::uint64_t>& next_scene_id() noexcept {
+    static std::atomic<std::uint64_t> counter{1};
+    return counter;
+}
+
+}  // namespace
 
 bool SceneStore::create(std::uint64_t& id, std::string& error) {
-    if (next_id_ > kMaxSceneId) {
+    const std::uint64_t value = next_scene_id().fetch_add(1);
+    if (value > kMaxSceneId) {
         error = "the scene ID space is exhausted";
         return false;
     }
-    id = next_id_++;
+    id = value;
     scenes_.emplace(id, SceneData{});
     return true;
 }

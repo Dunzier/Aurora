@@ -44,15 +44,7 @@ The check uses clang-format **19.1.5**; set `CLANG_FORMAT` if the binary is not 
 
 ## Issues and pull requests
 
-Issues live in GitHub Issues. Every new issue starts with `needs-triage` and is moved through the five-role vocabulary documented in [docs/agents/triage-labels.md](docs/agents/triage-labels.md):
-
-| Label | Meaning |
-| --- | --- |
-| `needs-triage` | A maintainer needs to evaluate the issue |
-| `needs-info` | Waiting on the reporter for more information |
-| `ready-for-agent` | Fully specified and ready for an autonomous agent |
-| `ready-for-human` | Requires a human to implement |
-| `wontfix` | Will not be actioned |
+Issues live in GitHub Issues. Issues opened from the bug and feature templates start with `needs-triage`, then move through the five-role vocabulary — `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `wontfix` — whose meanings are documented in [docs/agents/triage-labels.md](docs/agents/triage-labels.md).
 
 Pull requests should be focused, link the issue they implement, and pass the full CI matrix: formatting, Windows MSVC debug and release, Linux GCC debug and release, and the glTF Validator over committed assets. Use an imperative subject and reference the issue in the title or body, matching the existing history (`Add the Skybox pass for scene Environments (#36)`).
 

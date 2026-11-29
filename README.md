@@ -7,7 +7,7 @@ Aurora is a real-time Vulkan 1.3 rendering engine in C++20, shipped as a library
 ## Features
 
 - **Vulkan 1.3 renderer** on Windows and Linux/X11 (including WSLg), with no third-party libraries — only the OS, the Vulkan loader, and the toolchain ([ADR-0001](docs/adr/0001-no-third-party-dependencies.md)).
-- **glTF 2.0.1 import** from GLB or `.gltf` with sidecar resources or base64 data URIs: node hierarchies, sparse accessors, metallic-roughness materials and their textures, alpha masking, cameras, and lights.
+- **glTF 2.0.1 import** from GLB or `.gltf` with sidecar resources or base64 data URIs: node hierarchies, sparse accessors, metallic-roughness materials and their textures, alpha masking, and cameras.
 - **Hand-written decoders** for PNG, baseline JPEG, and Radiance HDR, so textures and Environments need no image library.
 - **Metallic-roughness PBR** under directional lights with cascaded shadow maps and a synthesized key light.
 - **Image-based lighting** from runtime-prefiltered Radiance `.hdr` Environments: Skybox, irradiance, and prefiltered specular maps with the split-sum approximation, with material occlusion scaling the indirect light.
